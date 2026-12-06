@@ -31,11 +31,20 @@ The back-end uses Node.js and Express.js as a REST API and is located in the `./
 ### Database Setup (PostgreSQL with Docker)
 The database runs in a Docker container defined in `./api/docker-compose.yml` (`postgres:17-alpine`).
 
-1. Copy the example environment file (if not already present):
-   ```bash
-   cd api
-   cp .env.example .env
-   ```
+> **Important:** The `./api/.env` file is ignored by Git (`.gitignore`). Before starting the Docker database or the API for the first time, you **must** create `./api/.env` by copying `./api/.env.example`.
+
+1. Copy `.env.example` to `.env` inside `./api/`:
+   - Linux / macOS / Git Bash:
+     ```bash
+     cd api
+     cp .env.example .env
+     ```
+   - Windows (CMD / PowerShell):
+     ```powershell
+     cd api
+     copy .env.example .env
+     ```
+   Adjust the values in `./api/.env` (such as `JWT_SECRET` and database credentials) if needed.
 2. Start the PostgreSQL container in the background:
    ```bash
    docker compose up -d
@@ -82,7 +91,7 @@ Useful Docker commands (run inside `./api/`):
    cd api
    npm install
    ```
-2. Make sure the Docker PostgreSQL container is running (`docker compose up -d`).
+2. Make sure `./api/.env` exists (copied from `./api/.env.example`) and the Docker PostgreSQL container is running (`docker compose up -d`).
 3. Start the API:
    - Production mode:
      ```bash
