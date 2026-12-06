@@ -4,6 +4,8 @@ const fs = require("fs");
 const yaml = require("yaml");
 const swaggerUi = require("swagger-ui-express");
 const pool = require("./db");
+const authRoutes = require("./routes/auth");
+const authenticateToken = require("./middleware/auth");
 
 const apiDocsFile = fs.readFileSync("./src/swagger.yaml", "utf8");
 const swaggerDocument = yaml.parse(apiDocsFile);
@@ -34,12 +36,18 @@ app.use(cors());
 app.use(express.json());
 app.use("/api-docs/", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
+// Public authentication endpoints
+app.use("/auth", authRoutes);
+
 // ---------------------------------------------------------------------------
-// GET /tasks — Return all tasks ordered by id
+// GET /tasks — Return all tasks belonging to the authenticated user
 // ---------------------------------------------------------------------------
-app.get("/tasks", async (req, res) => {
+app.get("/tasks", authenticateToken, async (req, res) => {
     try {
-        const { rows } = await pool.query("SELECT * FROM tasks ORDER BY id ASC");
+        const { rows } = await pool.query(
+            "SELECT * FROM tasks WHERE user_id = $1 ORDER BY id ASC",
+            [req.user.id]
+        );
 
         // Sanitize title and description before sending to the client
         const tasks = rows.map((task) => ({
@@ -56,18 +64,18 @@ app.get("/tasks", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// POST /tasks — Create a new task
+// POST /tasks — Create a new task owned by the authenticated user
 // ---------------------------------------------------------------------------
-app.post("/tasks", async (req, res) => {
-    let { title, description = "", status = "todo", date, time } = req.body;
+app.post("/tasks", authenticateToken, async (req, res) => {
+    let { title, description = "", status = "todo", date, time } = req.body || {};
 
-    // Validate title length
-    if (title.length <= 0 || title.length > 100) {
+    // Validate title presence and length
+    if (typeof title !== "string" || title.length <= 0 || title.length > 100) {
         return res.status(400).json({ error: "Invalid title" });
     }
 
-    // Validate description length
-    if (description.length > 500) {
+    // Validate description type and length
+    if (typeof description !== "string" || description.length > 500) {
         return res.status(400).json({ error: "Invalid description" });
     }
 
@@ -96,14 +104,14 @@ app.post("/tasks", async (req, res) => {
     }
 
     try {
-        // Use Date.now() as id to stay consistent with the previous JSON behaviour
+        // Use Date.now() as id to stay consistent with the previous behaviour
         const id = Date.now();
 
         const { rows } = await pool.query(
-            `INSERT INTO tasks (id, title, description, status, date, time)
-             VALUES ($1, $2, $3, $4, $5, $6)
+            `INSERT INTO tasks (id, user_id, title, description, status, date, time)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
              RETURNING *`,
-            [id, title, description, status, date ?? null, time ?? null]
+            [id, req.user.id, title, description, status, date ?? null, time ?? null]
         );
 
         res.status(201).json(rows[0]);
@@ -114,11 +122,15 @@ app.post("/tasks", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// PATCH /tasks/:id — Update the status of a task
+// PATCH /tasks/:id — Update the status of a task owned by the authenticated user
 // ---------------------------------------------------------------------------
-app.patch("/tasks/:id", async (req, res) => {
-    const { id } = req.params;
-    const { status } = req.body;
+app.patch("/tasks/:id", authenticateToken, async (req, res) => {
+    const taskId = Number(req.params.id);
+    const { status } = req.body || {};
+
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+        return res.status(400).json({ error: "Invalid task id" });
+    }
 
     // Validate status
     if (!["todo", "in-progress", "done"].includes(status)) {
@@ -127,8 +139,11 @@ app.patch("/tasks/:id", async (req, res) => {
 
     try {
         const { rows } = await pool.query(
-            `UPDATE tasks SET status = $1 WHERE id = $2 RETURNING *`,
-            [status, Number(id)]
+            `UPDATE tasks
+             SET status = $1
+             WHERE id = $2 AND user_id = $3
+             RETURNING *`,
+            [status, taskId, req.user.id]
         );
 
         if (rows.length === 0) {
@@ -143,15 +158,19 @@ app.patch("/tasks/:id", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// DELETE /tasks/:id — Delete a task
+// DELETE /tasks/:id — Delete a task owned by the authenticated user
 // ---------------------------------------------------------------------------
-app.delete("/tasks/:id", async (req, res) => {
-    const { id } = req.params;
+app.delete("/tasks/:id", authenticateToken, async (req, res) => {
+    const taskId = Number(req.params.id);
+
+    if (!Number.isInteger(taskId) || taskId <= 0) {
+        return res.status(400).json({ error: "Invalid task id" });
+    }
 
     try {
         const { rowCount } = await pool.query(
-            "DELETE FROM tasks WHERE id = $1",
-            [Number(id)]
+            "DELETE FROM tasks WHERE id = $1 AND user_id = $2",
+            [taskId, req.user.id]
         );
 
         if (rowCount === 0) {

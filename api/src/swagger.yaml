@@ -1,161 +1,278 @@
+openapi: 3.1.0
 info:
   title: PlanBox Application API
   version: 1.0.0
-  description: An API for managing a to do List.
+  description: An API for managing a personal to-do list with email/password authentication.
+servers:
+  - url: http://localhost:3000
+    description: Local server
 tags:
+  - name: auth
+    description: User registration, login, and profile endpoints
   - name: tasks
-    description: Management of every tasks in the json file
+    description: Management of tasks owned by the authenticated user
 paths:
+  /auth/register:
+    post:
+      tags:
+        - auth
+      summary: Register a new user account
+      description: Creates a new user account with an email and a bcrypt-hashed password, and returns a JWT token.
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthCredentials"
+      responses:
+        "201":
+          description: User account created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /auth/login:
+    post:
+      tags:
+        - auth
+      summary: Log in with email and password
+      description: Verifies credentials against the stored password hash and returns a JWT token.
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AuthCredentials"
+      responses:
+        "200":
+          description: Authentication successful.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /auth/me:
+    get:
+      tags:
+        - auth
+      summary: Get the authenticated user profile
+      security:
+        - BearerAuth: []
+      operationId: getCurrentUser
+      responses:
+        "200":
+          description: Authenticated user details.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /tasks:
     get:
       tags:
         - tasks
-      summary: Get All tasks from the json file
+      summary: Get all tasks for the authenticated user
+      security:
+        - BearerAuth: []
       responses:
         "200":
+          description: Returns an array of tasks belonging to the authenticated user.
           content:
             application/json:
               schema:
                 type: array
                 items:
                   $ref: "#/components/schemas/Task"
-                description: Array of every tasks from the json file
-                title: GetAllTasksFromTheJsonFileOk
-          description: Return a array of every task from the json file.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
       description: >-
-        Get all tasks.
+        Get all tasks owned by the authenticated user.
 
-        A task has an **id**, a **title**, a **description** (optional), a
-        **status**, a **date** and a **time**.
-      operationId: getAllTasksFromTheJsonFile
+        A task has an **id**, a **user_id**, a **title**, a **description** (optional),
+        a **status**, a **date**, and a **time**.
+      operationId: getAllTasks
     post:
       tags:
         - tasks
-      summary: Add a new task in the json file
+      summary: Add a new task for the authenticated user
+      security:
+        - BearerAuth: []
       responses:
         "201":
+          description: A new task is created for the authenticated user.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Task"
-          description: A new task is created in the json file.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
       parameters: []
       description: >-
         The new task must have:
 
+        - a title, non-empty string with max 100 characters
 
-        - a title, non empty String with max 100 characters
+        - a description (optional), max 500 characters and must not contain script tags
 
-        - a description is optional but it has max 500 characters and do not
-        contain Javascript Code with HTML tag script
+        - a status between **todo**, **in-progress**, and **done**
 
-        - a status between **todo**, **in-progress** and **done**
+        - a date in format YYYY-MM-DD (optional)
 
-        - a date in format YYYY-MM-DD
+        - a time in format HH:MM or HH:MM:SS (optional)
 
-        - a time in format HH:MM:SS
-
-
-        The id is automatically given by the API.
-      operationId: addANewTaskInTheJsonFile
+        The id is automatically generated by the API and linked to the authenticated user.
+      operationId: addTask
       requestBody:
+        required: true
+        description: Task payload.
         content:
           application/json:
             schema:
               type: object
               required:
                 - title
-                - description
-                - status
               properties:
                 title:
                   type: string
-                  description: |-
-                    Title of the task.
-                    This is required and max 100 characters.
                   examples:
                     - My new Task
-                    - My task
-                    - "Task #12"
-                status:
-                  type: string
-                  description: Status of the task between **todo**, **in-progress** and **done**.
-                  examples:
-                    - todo
-                    - in-progress
-                    - done
                 description:
                   type: string
-                  description: |-
-                    Description of the task.
-                    This is optional and max 500 characters.
-                    The description mustn't have Javascript code.
                   examples:
-                    - Lorem Ipsum
                     - This is my new task.
-        required: true
-        description: A Object with a title, a description and a status.
+                status:
+                  type: string
+                  examples:
+                    - todo
+                date:
+                  type: string
+                  format: date
+                  examples:
+                    - "2025-11-27"
+                time:
+                  type: string
+                  format: time
+                  examples:
+                    - "14:30:25"
   /tasks/{id}:
     patch:
       tags:
         - tasks
-      summary: Update the status of the task from the json file
+      summary: Update the status of an owned task
+      security:
+        - BearerAuth: []
       responses:
         "200":
+          description: The task with the given id was updated.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Task"
-          description: The task with the given id has updated.
         "400":
           $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
       parameters:
         - $ref: "#/components/parameters/id"
-      description: >-
-        Update the status of the task with a given id.
-
-        It changes only the status of the task between **todo**, **in-progress**
-        and **done**.
-      operationId: updateTheStatusOfTheTaskFromTheJsonFile
+      description: Update the status of a task belonging to the authenticated user (**todo**, **in-progress**, or **done**).
+      operationId: updateTaskStatus
       requestBody:
+        required: true
+        description: New task status.
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/Task"
-        required: true
-        description: Request the status
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - todo
+                    - in-progress
+                    - done
     delete:
       tags:
         - tasks
-      summary: Delete a task from the json file
+      summary: Delete an owned task
+      security:
+        - BearerAuth: []
       responses:
         "204":
-          content:
-            application/json:
-              schema:
-                type: "null"
-                title: DeleteATaskFromTheJsonFileNoContent
           description: The task has been deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
       parameters:
         - $ref: "#/components/parameters/id"
-      description: Delete a task with a given Id from the json file.
-      operationId: deleteATaskFromTheJsonFile
-openapi: 3.1.0
-servers:
-  - url: http://localhost:3000
-    description: Local server
+      description: Delete a task with a given id belonging to the authenticated user.
+      operationId: deleteTask
 components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
+    AuthCredentials:
+      type: object
+      required:
+        - email
+        - password
+      properties:
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        password:
+          type: string
+          minLength: 8
+          example: mySecurePassword123
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 1
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        created_at:
+          type: string
+          format: date-time
+    AuthResponse:
+      type: object
+      properties:
+        token:
+          type: string
+        user:
+          $ref: "#/components/schemas/User"
     Task:
       type: object
       required:
         - id
+        - user_id
         - title
         - description
         - status
@@ -165,121 +282,71 @@ components:
         id:
           type: integer
           examples:
-            - 12
-            - 14
-          description: The id is given by th API with the Javascript-Code Date.now().
+            - 1768474466726
+        user_id:
+          type: integer
+          examples:
+            - 1
         title:
           type: string
           examples:
             - New task
-            - "task #33"
-            - What I do today ?
-          description: Title of the task with no String-empty and max 100 characters.
         status:
           type: string
           examples:
             - todo
-            - in-progress
-            - done
-          description: "Define the status of the task between: **todo**, **in-progress**
-            and **done**."
         description:
           type: string
           examples:
             - Lorem Ipsum
-            - My new Best friends are ...
-          description: The description of a task (optional, max 500 max characters and do
-            not contain Javascript-Code with script)
         date:
           type: string
           format: date
-          example: '2025-11-27'
-          description: Date of the task creation, format YYYY-MM-DD.
+          nullable: true
+          example: "2025-11-27"
         time:
           type: string
           format: time
-          example: '14:30:25'
-          description: Time of the task creation, format HH:MM:SS.
-      description: >-
-        A task has an id given by the API, and 5 others parameters:
-
-        - title (max 100 characters and no empty String)
-
-        - description (optional, max 500 max characters and do not contain
-        Javascript-Code with script)
-
-        - status (between **todo**, **in-progress** and **done**)
-
-        - date (creation date, format YYYY-MM-DD)
-
-        - time (creation time, format HH:MM:SS)
+          nullable: true
+          example: "14:30:25"
+    ErrorResponse:
+      type: object
+      required:
+        - error
+      properties:
+        error:
+          type: string
+          example: Invalid email or password
   responses:
+    Unauthorized:
+      description: Missing, invalid, or expired authentication credentials.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
     Conflict:
+      description: Resource conflict (e.g., email already registered).
       content:
         application/json:
           schema:
-            type: object
-            required:
-              - message
-            properties:
-              message:
-                type: string
-                examples:
-                  - Lorem ipsum
-      description: The request could not be completed due to a conflict with the
-        current state of the resource. Resolve the conflict and try again.
+            $ref: "#/components/schemas/ErrorResponse"
     NotFound:
+      description: The requested resource was not found.
       content:
         application/json:
           schema:
-            type: object
-            required:
-              - message
-            properties:
-              message:
-                type: string
-                examples:
-                  - Lorem ipsum
-      description: The server cannot find the requested resource. The endpoint may be
-        invalid or the resource may no longer exist.
+            $ref: "#/components/schemas/ErrorResponse"
     BadRequest:
+      description: Invalid request syntax or validation error.
       content:
         application/json:
           schema:
-            type: object
-            required:
-              - message
-            properties:
-              message:
-                type: string
-                examples:
-                  - Lorem ipsum
-      description: The server could not understand the request due to invalid syntax.
-        The client should modify the request and try again.
-    InternalServerErrror:
-      content:
-        application/json:
-          schema:
-            type: object
-            required:
-              - message
-            properties:
-              message:
-                type: string
-                examples:
-                  - Lorem ipsum
-      description: The server encountered an unexpected condition that prevented it
-        from fulfilling the request. Report the issue to the support team if it
-        persists.
+            $ref: "#/components/schemas/ErrorResponse"
   parameters:
     id:
       name: id
       in: path
-      description: Path parameter to retrieve tasks by.
+      required: true
+      description: Task identifier.
       schema:
-        type: number
-      explode: false
-      style: simple
-      allowReserved: false
-      allowEmptyValue: true
-  securitySchemes: {}
+        type: integer
