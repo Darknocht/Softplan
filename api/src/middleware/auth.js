@@ -2,7 +2,7 @@ const { verifyAccessToken } = require("../utils/jwt");
 
 /**
  * Express middleware that authenticates requests via a Bearer JWT token.
- * Attaches { id, email } to req.user when the token is valid.
+ * Attaches { id, email, username } to req.user when the token is valid.
  */
 function authenticateToken(req, res, next) {
     const authHeader = req.headers.authorization;
@@ -21,6 +21,7 @@ function authenticateToken(req, res, next) {
         req.user = {
             id: payload.userId,
             email: payload.email,
+            username: payload.username,
         };
         return next();
     } catch (err) {

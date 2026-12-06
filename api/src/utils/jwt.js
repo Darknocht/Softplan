@@ -18,13 +18,13 @@ function getJwtSecret() {
 
 /**
  * Generate a signed JWT access token for an authenticated user.
- * @param {{ id: number|string, email: string }} user
+ * @param {{ id: number|string, email: string, username?: string }} user
  * @returns {string}
  */
 function signAccessToken(user) {
     const expiresIn = process.env.JWT_EXPIRES_IN || "24h";
     return jwt.sign(
-        { userId: user.id, email: user.email },
+        { userId: user.id, email: user.email, username: user.username },
         getJwtSecret(),
         { expiresIn }
     );

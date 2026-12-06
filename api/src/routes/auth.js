@@ -25,11 +25,35 @@ function normalizeValidEmail(rawEmail) {
     return email;
 }
 
+/**
+ * Normalize and validate a username.
+ * Disallows '@' so usernames cannot be confused with email addresses.
+ * @param {unknown} rawUsername
+ * @returns {string|null} Trimmed username or null if invalid
+ */
+function normalizeValidUsername(rawUsername) {
+    if (typeof rawUsername !== "string") {
+        return null;
+    }
+    const username = rawUsername.trim();
+    if (username.length < 2 || username.length > 50 || username.includes("@")) {
+        return null;
+    }
+    return username;
+}
+
 // ---------------------------------------------------------------------------
 // POST /auth/register — Create a new user account with a hashed password
 // ---------------------------------------------------------------------------
 router.post("/register", async (req, res) => {
-    const { email: rawEmail, password } = req.body || {};
+    const { username: rawUsername, email: rawEmail, password } = req.body || {};
+
+    const username = normalizeValidUsername(rawUsername);
+    if (!username) {
+        return res.status(400).json({
+            error: "Username must be between 2 and 50 characters and cannot contain '@'",
+        });
+    }
 
     const email = normalizeValidEmail(rawEmail);
     if (!email) {
@@ -41,23 +65,31 @@ router.post("/register", async (req, res) => {
     }
 
     try {
-        // Check if an account already exists with this email
-        const existing = await pool.query(
+        // Check if an account already exists with this email or username
+        const existingEmail = await pool.query(
             "SELECT id FROM users WHERE email = $1",
             [email]
         );
-        if (existing.rows.length > 0) {
+        if (existingEmail.rows.length > 0) {
             return res.status(409).json({ error: "Email already in use" });
+        }
+
+        const existingUsername = await pool.query(
+            "SELECT id FROM users WHERE LOWER(username) = LOWER($1)",
+            [username]
+        );
+        if (existingUsername.rows.length > 0) {
+            return res.status(409).json({ error: "Username already in use" });
         }
 
         // Hash the password before storing it in PostgreSQL
         const passwordHash = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
 
         const { rows } = await pool.query(
-            `INSERT INTO users (email, password_hash)
-             VALUES ($1, $2)
-             RETURNING id, email, created_at`,
-            [email, passwordHash]
+            `INSERT INTO users (username, email, password_hash)
+             VALUES ($1, $2, $3)
+             RETURNING id, username, email, created_at`,
+            [username, email, passwordHash]
         );
 
         const user = rows[0];
@@ -65,9 +97,11 @@ router.post("/register", async (req, res) => {
 
         return res.status(201).json({ token, user });
     } catch (err) {
-        // Handle race condition on the unique email constraint
+        // Handle race conditions on unique constraints
         if (err.code === "23505") {
-            return res.status(409).json({ error: "Email already in use" });
+            const conflictField =
+                err.constraint && err.constraint.includes("username") ? "Username" : "Email";
+            return res.status(409).json({ error: `${conflictField} already in use` });
         }
         console.error("POST /auth/register error:", err);
         return res.status(500).json({ error: "Internal server error" });
@@ -88,7 +122,7 @@ router.post("/login", async (req, res) => {
 
     try {
         const { rows } = await pool.query(
-            "SELECT id, email, password_hash, created_at FROM users WHERE email = $1",
+            "SELECT id, username, email, password_hash, created_at FROM users WHERE email = $1",
             [email]
         );
 
@@ -105,6 +139,7 @@ router.post("/login", async (req, res) => {
 
         const user = {
             id: userRecord.id,
+            username: userRecord.username,
             email: userRecord.email,
             created_at: userRecord.created_at,
         };
@@ -123,7 +158,7 @@ router.post("/login", async (req, res) => {
 router.get("/me", authenticateToken, async (req, res) => {
     try {
         const { rows } = await pool.query(
-            "SELECT id, email, created_at FROM users WHERE id = $1",
+            "SELECT id, username, email, created_at FROM users WHERE id = $1",
             [req.user.id]
         );
 

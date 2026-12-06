@@ -2,29 +2,33 @@ openapi: 3.1.0
 info:
   title: PlanBox Application API
   version: 1.0.0
-  description: An API for managing a personal to-do list with email/password authentication.
+  description: An API for managing personal and shared tasks with email/password authentication and role-based sharing.
 servers:
   - url: http://localhost:3000
     description: Local server
 tags:
   - name: auth
     description: User registration, login, and profile endpoints
+  - name: users
+    description: User directory search for task sharing
   - name: tasks
-    description: Management of tasks owned by the authenticated user
+    description: Management of owned and shared tasks
+  - name: sharing
+    description: Role-based task sharing (admin, editor, subscriber)
 paths:
   /auth/register:
     post:
       tags:
         - auth
       summary: Register a new user account
-      description: Creates a new user account with an email and a bcrypt-hashed password, and returns a JWT token.
+      description: Creates a new user account with a username, email, and bcrypt-hashed password, and returns a JWT token.
       operationId: registerUser
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/AuthCredentials"
+              $ref: "#/components/schemas/RegisterCredentials"
       responses:
         "201":
           description: User account created.
@@ -48,7 +52,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/AuthCredentials"
+              $ref: "#/components/schemas/LoginCredentials"
       responses:
         "200":
           description: Authentication successful.
@@ -79,16 +83,48 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+  /users/search:
+    get:
+      tags:
+        - users
+      summary: Search users by username or email
+      description: Searches other registered users by partial username or email match (case-insensitive) for task sharing.
+      security:
+        - BearerAuth: []
+      operationId: searchUsers
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: Partial username or email to search for (1 to 100 characters).
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 100
+      responses:
+        "200":
+          description: List of matching users (excluding the current user).
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/UserSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
   /tasks:
     get:
       tags:
         - tasks
-      summary: Get all tasks for the authenticated user
+      summary: Get all tasks accessible to the authenticated user
+      description: Returns tasks created by or shared with the authenticated user, along with the user's effective role.
       security:
         - BearerAuth: []
       responses:
         "200":
-          description: Returns an array of tasks belonging to the authenticated user.
+          description: Array of tasks with the user's effective role.
           content:
             application/json:
               schema:
@@ -97,21 +133,17 @@ paths:
                   $ref: "#/components/schemas/Task"
         "401":
           $ref: "#/components/responses/Unauthorized"
-      description: >-
-        Get all tasks owned by the authenticated user.
-
-        A task has an **id**, a **user_id**, a **title**, a **description** (optional),
-        a **status**, a **date**, and a **time**.
       operationId: getAllTasks
     post:
       tags:
         - tasks
-      summary: Add a new task for the authenticated user
+      summary: Create a new task
+      description: Creates a new task owned by the authenticated user, who automatically gets the 'admin' role.
       security:
         - BearerAuth: []
       responses:
         "201":
-          description: A new task is created for the authenticated user.
+          description: Task created.
           content:
             application/json:
               schema:
@@ -120,21 +152,6 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
-      parameters: []
-      description: >-
-        The new task must have:
-
-        - a title, non-empty string with max 100 characters
-
-        - a description (optional), max 500 characters and must not contain script tags
-
-        - a status between **todo**, **in-progress**, and **done**
-
-        - a date in format YYYY-MM-DD (optional)
-
-        - a time in format HH:MM or HH:MM:SS (optional)
-
-        The id is automatically generated by the API and linked to the authenticated user.
       operationId: addTask
       requestBody:
         required: true
@@ -156,6 +173,7 @@ paths:
                     - This is my new task.
                 status:
                   type: string
+                  enum: [todo, in-progress, done]
                   examples:
                     - todo
                 date:
@@ -169,15 +187,18 @@ paths:
                   examples:
                     - "14:30:25"
   /tasks/{id}:
-    patch:
+    get:
       tags:
         - tasks
-      summary: Update the status of an owned task
+      summary: Get a single accessible task
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/id"
+      operationId: getTaskById
       responses:
         "200":
-          description: The task with the given id was updated.
+          description: Task details with the user's effective role.
           content:
             application/json:
               schema:
@@ -188,45 +209,204 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+    patch:
+      tags:
+        - tasks
+      summary: Update task fields (admin or editor only)
+      description: Updates any subset of title, description, status, date, or time. Allowed for users with 'admin' or 'editor' role.
+      security:
+        - BearerAuth: []
       parameters:
         - $ref: "#/components/parameters/id"
-      description: Update the status of a task belonging to the authenticated user (**todo**, **in-progress**, or **done**).
-      operationId: updateTaskStatus
+      operationId: updateTask
       requestBody:
         required: true
-        description: New task status.
+        description: Fields to update.
         content:
           application/json:
             schema:
               type: object
-              required:
-                - status
               properties:
+                title:
+                  type: string
+                description:
+                  type: string
                 status:
                   type: string
-                  enum:
-                    - todo
-                    - in-progress
-                    - done
+                  enum: [todo, in-progress, done]
+                date:
+                  type: string
+                  format: date
+                  nullable: true
+                time:
+                  type: string
+                  format: time
+                  nullable: true
+      responses:
+        "200":
+          description: The updated task.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Task"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     delete:
       tags:
         - tasks
-      summary: Delete an owned task
+      summary: Delete a task (admin only)
+      description: Deletes a task. Allowed for users with the 'admin' role only.
       security:
         - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/id"
+      operationId: deleteTask
       responses:
         "204":
-          description: The task has been deleted.
+          description: Task deleted.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /tasks/{id}/shares:
+    get:
+      tags:
+        - sharing
+      summary: List collaborators and their roles for a task
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/id"
+      operationId: listTaskShares
+      responses:
+        "200":
+          description: List of task creator and collaborators with their roles.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/TaskShareMember"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "404":
           $ref: "#/components/responses/NotFound"
+    post:
+      tags:
+        - sharing
+      summary: Share a task with another user (admin only)
+      description: Grants 'admin', 'editor', or 'subscriber' access to a user identified by userId, identifier (username or email), email, or username.
+      security:
+        - BearerAuth: []
       parameters:
         - $ref: "#/components/parameters/id"
-      description: Delete a task with a given id belonging to the authenticated user.
-      operationId: deleteTask
+      operationId: shareTask
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - role
+              properties:
+                userId:
+                  type: integer
+                identifier:
+                  type: string
+                  description: Username or email address of the user to share with.
+                email:
+                  type: string
+                  format: email
+                username:
+                  type: string
+                role:
+                  $ref: "#/components/schemas/ShareRole"
+      responses:
+        "201":
+          description: Task shared or role updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskShare"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /tasks/{id}/shares/{userId}:
+    patch:
+      tags:
+        - sharing
+      summary: Update a collaborator's role (admin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/userId"
+      operationId: updateTaskShareRole
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - role
+              properties:
+                role:
+                  $ref: "#/components/schemas/ShareRole"
+      responses:
+        "200":
+          description: Collaborator role updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TaskShare"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags:
+        - sharing
+      summary: Revoke a collaborator's access (admin only)
+      security:
+        - BearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/userId"
+      operationId: removeTaskShare
+      responses:
+        "204":
+          description: Access revoked.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     BearerAuth:
@@ -234,7 +414,35 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
-    AuthCredentials:
+    ShareRole:
+      type: string
+      enum: [admin, editor, subscriber]
+      description: >-
+        Permission level on the task:
+        - admin: creator or delegated admin, can view/edit/delete the task and manage sharing permissions
+        - editor: can view and edit the task, cannot change permissions or delete the task
+        - subscriber: read-only access
+    RegisterCredentials:
+      type: object
+      required:
+        - username
+        - email
+        - password
+      properties:
+        username:
+          type: string
+          minLength: 2
+          maxLength: 50
+          example: alexis_dev
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        password:
+          type: string
+          minLength: 8
+          example: mySecurePassword123
+    LoginCredentials:
       type: object
       required:
         - email
@@ -246,14 +454,29 @@ components:
           example: user@example.com
         password:
           type: string
-          minLength: 8
           example: mySecurePassword123
+    UserSummary:
+      type: object
+      properties:
+        id:
+          type: integer
+          example: 2
+        username:
+          type: string
+          example: collaborator
+        email:
+          type: string
+          format: email
+          example: collaborator@example.com
     User:
       type: object
       properties:
         id:
           type: integer
           example: 1
+        username:
+          type: string
+          example: alexis_dev
         email:
           type: string
           format: email
@@ -278,6 +501,7 @@ components:
         - status
         - date
         - time
+        - role
       properties:
         id:
           type: integer
@@ -293,6 +517,7 @@ components:
             - New task
         status:
           type: string
+          enum: [todo, in-progress, done]
           examples:
             - todo
         description:
@@ -309,6 +534,42 @@ components:
           format: time
           nullable: true
           example: "14:30:25"
+        role:
+          $ref: "#/components/schemas/ShareRole"
+    TaskShare:
+      type: object
+      properties:
+        task_id:
+          type: integer
+        user_id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: "#/components/schemas/ShareRole"
+        created_at:
+          type: string
+          format: date-time
+    TaskShareMember:
+      type: object
+      properties:
+        user_id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: "#/components/schemas/ShareRole"
+        is_creator:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
     ErrorResponse:
       type: object
       required:
@@ -316,7 +577,7 @@ components:
       properties:
         error:
           type: string
-          example: Invalid email or password
+          example: Insufficient permissions
   responses:
     Unauthorized:
       description: Missing, invalid, or expired authentication credentials.
@@ -324,8 +585,14 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: User does not have sufficient role permissions for this action.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
     Conflict:
-      description: Resource conflict (e.g., email already registered).
+      description: Resource conflict (e.g., email or username already registered).
       content:
         application/json:
           schema:
@@ -348,5 +615,12 @@ components:
       in: path
       required: true
       description: Task identifier.
+      schema:
+        type: integer
+    userId:
+      name: userId
+      in: path
+      required: true
+      description: Collaborator user identifier.
       schema:
         type: integer
