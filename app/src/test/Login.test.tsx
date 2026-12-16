@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AxiosError, type InternalAxiosRequestConfig } from "axios";
 import { MemoryRouter } from "react-router-dom";
@@ -144,6 +144,9 @@ describe("Login UI", () => {
         expect(screen.getByLabelText(/^password/i)).toBeDisabled();
         expect(submitButton).toBeDisabled();
         expect(screen.getByRole("progressbar")).toBeInTheDocument();
+
+        fireEvent.submit(submitButton.closest("form")!);
+        expect(mockedLogin).toHaveBeenCalledTimes(1);
 
         resolveLogin({
             token: "jwt-token-abc",

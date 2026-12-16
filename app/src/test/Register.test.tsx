@@ -269,6 +269,9 @@ describe("Register UI", () => {
         expect(submitButton).toBeDisabled();
         expect(screen.getByRole("progressbar")).toBeInTheDocument();
 
+        fireEvent.submit(submitButton.closest("form")!);
+        expect(mockedRegister).toHaveBeenCalledTimes(1);
+
         resolveRegister({
             token: "jwt-register-abc",
             user: {
