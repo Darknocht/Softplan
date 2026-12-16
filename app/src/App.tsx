@@ -14,6 +14,7 @@ import { List } from "./pages/List.tsx";
 import { About } from "./pages/About.tsx";
 import { Calendar } from "./pages/Calendar.tsx";
 import { Login } from "./pages/Login.tsx";
+import { Register } from "./pages/Register.tsx";
 
 import { Box, Button, CircularProgress } from "@mui/material";
 import LogoutIcon from "@mui/icons-material/Logout";
@@ -159,6 +160,15 @@ function App() {
                             isLoggedIn
                                 ? <Navigate to="/" replace />
                                 : <Login onLogin={handleLogin} />
+                        }
+                    />
+
+                    <Route
+                        path="/register"
+                        element={
+                            isLoggedIn
+                                ? <Navigate to="/" replace />
+                                : <Register onLogin={handleLogin} />
                         }
                     />
 

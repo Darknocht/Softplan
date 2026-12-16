@@ -10,12 +10,14 @@ import {
     Alert,
     IconButton,
     InputAdornment,
-    CircularProgress
+    CircularProgress,
+    Link
 } from "@mui/material";
 
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import axios from "axios";
+import { Link as RouterLink } from "react-router-dom";
 
 import { login } from "../api";
 
@@ -218,6 +220,22 @@ export function Login({ onLogin }: LoginProps) {
                     </Button>
 
                 </Box>
+
+                <Typography
+                    variant="body2"
+                    color="text.secondary"
+                    sx={{ mt: 3 }}
+                >
+                    Don't have an account?{" "}
+                    <Link
+                        component={RouterLink}
+                        to="/register"
+                        underline="hover"
+                        sx={{ fontWeight: 600 }}
+                    >
+                        Sign up
+                    </Link>
+                </Typography>
 
                 <Typography
                     variant="caption"

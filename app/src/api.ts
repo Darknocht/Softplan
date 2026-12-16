@@ -131,3 +131,18 @@ export async function getCurrentUser(): Promise<User> {
 
     return res.data;
 }
+
+// POST /auth/register
+export async function register(
+    username: string,
+    email: string,
+    password: string
+): Promise<LoginResponse> {
+    const res = await api.post<LoginResponse>("auth/register", {
+        username,
+        email,
+        password
+    });
+
+    return res.data;
+}
