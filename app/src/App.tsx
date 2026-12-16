@@ -16,12 +16,14 @@ import { Calendar } from "./pages/Calendar.tsx";
 import { Login } from "./pages/Login.tsx";
 import { Register } from "./pages/Register.tsx";
 
-import { Box, Button, CircularProgress } from "@mui/material";
+import { Box, Button, CircularProgress, Typography } from "@mui/material";
 import LogoutIcon from "@mui/icons-material/Logout";
 import Clarity from '@microsoft/clarity';
 
 import planboxLogo from "./assets/planbox.png";
 import { getCurrentUser } from "./api";
+import type { User } from "./api";
+import AccountCircleIcon from "@mui/icons-material/AccountCircle";
 
 const projectId = "urha54l92k";
 
@@ -36,6 +38,8 @@ function App() {
         () => sessionStorage.getItem("token")
     );
 
+    const [user, setUser] = useState<User | null>(null);
+
     const [checkingSession, setCheckingSession] = useState(
         () => Boolean(sessionStorage.getItem("token"))
     );
@@ -44,6 +48,7 @@ function App() {
     const handleLogout = useCallback(() => {
         sessionStorage.removeItem("token");
         setToken(null);
+        setUser(null);
         setCheckingSession(false);
     }, []);
 
@@ -59,16 +64,12 @@ function App() {
 
         if (sessionStorage.getItem("token")) {
             getCurrentUser()
-                .then(() => {
+                .then((currentUser) => {
                     if (active) {
+                        setUser(currentUser);
                         setCheckingSession(false);
                     }
                 })
-                .catch(() => {
-                    if (active) {
-                        handleLogout();
-                    }
-                });
         }
 
         return () => {
@@ -82,8 +83,9 @@ function App() {
     }, [handleLogout]);
 
     // Handle successful authentication
-    function handleLogin(newToken: string) {
+    function handleLogin(newToken: string, loggedInUser: User) {
         sessionStorage.setItem("token", newToken);
+        setUser(loggedInUser);
         setToken(newToken);
     }
 
@@ -133,10 +135,35 @@ function App() {
                         sx={{
                             display: "flex",
                             justifyContent: "flex-end",
+                            alignItems: "center",
+                            flexWrap: "wrap",
+                            gap: 2,
                             px: 2,
                             mb: 2
                         }}
                     >
+                        <Box
+                            data-clarity-mask="true"
+                            sx={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: 1,
+                                color: "#433f58",
+                                minWidth: 0
+                            }}
+                        >
+                            <AccountCircleIcon />
+
+                            <Typography
+                                sx={{
+                                    fontWeight: 600,
+                                    overflowWrap: "anywhere"
+                                }}
+                            >
+                                {user?.username}
+                            </Typography>
+                        </Box>
+
                         <Button
                             variant="outlined"
                             startIcon={<LogoutIcon />}

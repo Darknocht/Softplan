@@ -1,7 +1,6 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
-
 import {
     Box,
     Paper,
@@ -17,14 +16,17 @@ import {
 
 import Visibility from "@mui/icons-material/Visibility";
 import VisibilityOff from "@mui/icons-material/VisibilityOff";
+import CheckCircleIcon from "@mui/icons-material/CheckCircle";
+import RadioButtonUncheckedIcon from "@mui/icons-material/RadioButtonUnchecked";
 
 import { Link as RouterLink } from "react-router-dom";
 import axios from "axios";
 
 import { register } from "../api";
+import type { User } from "../api";
 
 interface RegisterProps {
-    onLogin: (token: string) => void;
+    onLogin: (token: string, user: User) => void;
 }
 
 export function Register({ onLogin }: RegisterProps) {
@@ -39,6 +41,37 @@ export function Register({ onLogin }: RegisterProps) {
 
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
+    // Password requirements
+    const passwordRules = [
+        {
+            label: "At least 8 characters",
+            valid: password.length >= 8
+        },
+        {
+            label: "At least one uppercase letter",
+            valid: /[A-Z]/.test(password)
+        },
+        {
+            label: "At least one lowercase letter",
+            valid: /[a-z]/.test(password)
+        },
+        {
+            label: "At least one number",
+            valid: /[0-9]/.test(password)
+        },
+        {
+            label: "At least one special character",
+            valid: /[\p{P}\p{S}]/u.test(password)
+        }
+    ];
+
+    const isPasswordValid =
+        passwordRules.every((rule) => rule.valid) &&
+        new TextEncoder().encode(password).length <= 72;
+
+    const passwordScore = passwordRules.filter(
+        (rule) => rule.valid
+    ).length;
 
     // Handle registration form submission
     async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -62,8 +95,8 @@ export function Register({ onLogin }: RegisterProps) {
         }
 
         // Validate password length
-        if (password.length < 8 || password.length > 128) {
-            setError("Password must be between 8 and 128 characters.");
+        if (!isPasswordValid) {
+            setError("Password does not meet the requirements.");
             return;
         }
 
@@ -84,7 +117,7 @@ export function Register({ onLogin }: RegisterProps) {
             );
 
             // Automatically log in after registration
-            onLogin(response.token);
+            onLogin(response.token, response.user);
 
         } catch (err) {
 
@@ -226,7 +259,7 @@ export function Register({ onLogin }: RegisterProps) {
                         onChange={(event) =>
                             setPassword(event.target.value)
                         }
-                        helperText="Between 8 and 128 characters."
+                        helperText="Minimum 8 characters, maximum 72 characters."
                         required
                         fullWidth
                         disabled={loading}
@@ -259,6 +292,107 @@ export function Register({ onLogin }: RegisterProps) {
                             }
                         }}
                     />
+
+                    {/* Password requirements */}
+                    <Box
+                        sx={{
+                            textAlign: "left",
+                            bgcolor: "#f5faff",
+                            borderRadius: 2,
+                            p: 2,
+                            mt: -1
+                        }}
+                    >
+                        <Typography
+                            variant="body2"
+                            sx={{
+                                fontWeight: 600,
+                                color: "#433f58",
+                                mb: 1
+                            }}
+                        >
+                            Password requirements
+                        </Typography>
+
+                        {/* Password progress bar */}
+                        <Box
+                            sx={{
+                                display: "flex",
+                                gap: 0.5,
+                                mb: 2
+                            }}
+                        >
+                            {[1, 2, 3, 4, 5].map((level) => (
+                                <Box
+                                    key={level}
+                                    sx={{
+                                        flex: 1,
+                                        height: 6,
+                                        borderRadius: 2,
+                                        bgcolor:
+                                            passwordScore >= level
+                                                ? passwordScore === 5
+                                                    ? "#29965c"
+                                                    : passwordScore >= 3
+                                                        ? "#ed9c28"
+                                                        : "#d32f2f"
+                                                : "#e0e0e0"
+                                    }}
+                                />
+                            ))}
+                        </Box>
+
+                        {passwordRules.map((rule) => (
+                            <Box
+                                key={rule.label}
+                                sx={{
+                                    display: "flex",
+                                    alignItems: "center",
+                                    gap: 1,
+                                    mb: 0.5
+                                }}
+                            >
+                                {rule.valid ? (
+                                    <CheckCircleIcon
+                                        sx={{
+                                            fontSize: 18,
+                                            color: "#29965c"
+                                        }}
+                                    />
+                                ) : (
+                                    <RadioButtonUncheckedIcon
+                                        sx={{
+                                            fontSize: 18,
+                                            color: "#999999"
+                                        }}
+                                    />
+                                )}
+
+                                <Typography
+                                    variant="caption"
+                                    sx={{
+                                        color: rule.valid
+                                            ? "#29965c"
+                                            : "#666666"
+                                    }}
+                                >
+                                    {rule.label}
+                                </Typography>
+                            </Box>
+                        ))}
+
+                        {isPasswordValid && (
+                            <Typography
+                                variant="caption"
+                                sx={{
+                                    color: "#29965c",
+                                    fontWeight: 600
+                                }}
+                            >
+                                All password requirements met.
+                            </Typography>
+                        )}
+                    </Box>
 
                     <TextField
                         label="Confirm password"

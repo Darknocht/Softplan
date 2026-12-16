@@ -60,8 +60,19 @@ router.post("/register", async (req, res) => {
         return res.status(400).json({ error: "Invalid email" });
     }
 
-    if (typeof password !== "string" || password.length < 8 || password.length > 128) {
-        return res.status(400).json({ error: "Password must be between 8 and 128 characters" });
+    // Validate password requirements
+    if (
+        typeof password !== "string" ||
+        password.length < 8 ||
+        Buffer.byteLength(password, "utf8") > 72 ||
+        !/[A-Z]/.test(password) ||
+        !/[a-z]/.test(password) ||
+        !/[0-9]/.test(password) ||
+        !/[\p{P}\p{S}]/u.test(password)
+    ) {
+        return res.status(400).json({
+            error: "Password must contain at least 8 characters, an uppercase letter, a lowercase letter, a number and a special character, and must not exceed 72 bytes."
+        });
     }
 
     try {

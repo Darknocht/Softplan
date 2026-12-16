@@ -20,10 +20,11 @@ import axios from "axios";
 import { Link as RouterLink } from "react-router-dom";
 
 import { login } from "../api";
+import type { User } from "../api";
 
 // Props received from the main App component
 interface LoginProps {
-    onLogin: (token: string) => void;
+    onLogin: (token: string, user: User) => void;
 }
 
 export function Login({ onLogin }: LoginProps) {
@@ -48,7 +49,7 @@ export function Login({ onLogin }: LoginProps) {
             const response = await login(email.trim(), password);
 
             // Notify App about the successful login
-            onLogin(response.token);
+            onLogin(response.token, response.user);
 
         } catch (err) {
 
