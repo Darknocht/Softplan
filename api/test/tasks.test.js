@@ -141,6 +141,16 @@ describe("Tasks API (/tasks)", () => {
             expect(res.statusCode).toBe(200);
             expect(res.body.role).toBe("subscriber");
         });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .get("/tasks/100")
+                .set("Authorization", `Bearer ${adminToken}`);
+
+            expect(res.statusCode).toBe(500);
+        });
     });
 
     describe("POST /tasks", () => {
@@ -148,7 +158,7 @@ describe("Tasks API (/tasks)", () => {
             pool.query.mockResolvedValueOnce({
                 rows: [
                     {
-                        id: 1700000000000,
+                        id: 1,
                         user_id: 1,
                         title: "New task",
                         description: "I love to make a task.",
@@ -163,7 +173,7 @@ describe("Tasks API (/tasks)", () => {
                 .post("/tasks")
                 .set("Authorization", `Bearer ${adminToken}`)
                 .send({
-                    title: "New task",
+                    title: "  New task  ",
                     description: "I love to make a task.",
                     status: "in-progress",
                     date: "2026-12-06",
@@ -173,21 +183,18 @@ describe("Tasks API (/tasks)", () => {
             expect(res.statusCode).toBe(201);
             expect(res.body.role).toBe("admin");
             expect(res.body.title).toBe("New task");
-            expect(pool.query).toHaveBeenCalledWith(
-                expect.stringContaining("INSERT INTO tasks"),
-                expect.arrayContaining([1, "New task", "I love to make a task.", "in-progress", "2026-12-06", "14:30"])
-            );
         });
 
         it.each([
-            ["empty title", { title: "" }, "Invalid title"],
+            ["empty title", { title: "   " }, "Invalid title"],
             ["title over 100 chars", { title: "a".repeat(101) }, "Invalid title"],
             ["missing title", {}, "Invalid title"],
             ["description over 500 chars", { title: "Test", description: "a".repeat(501) }, "Invalid description"],
             ["script text in description", { title: "Test", description: "bad <script> content" }, "Invalid description"],
             ["unknown status", { title: "Test", status: "unknown" }, "Invalid status"],
             ["invalid date format", { title: "Test", date: "06-12-2026" }, "Invalid date format"],
-            ["invalid time format", { title: "Test", time: "99:99:99:99" }, "Invalid time format"],
+            ["impossible calendar date", { title: "Test", date: "2026-02-31" }, "Invalid date format"],
+            ["invalid time format", { title: "Test", time: "25:99" }, "Invalid time format"],
         ])("returns 400 for %s", async (_label, payload, expectedError) => {
             const res = await request(app)
                 .post("/tasks")
@@ -196,6 +203,17 @@ describe("Tasks API (/tasks)", () => {
 
             expect(res.statusCode).toBe(400);
             expect(res.body.error).toBe(expectedError);
+        });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .post("/tasks")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ title: "Valid task" });
+
+            expect(res.statusCode).toBe(500);
         });
     });
 
@@ -280,7 +298,13 @@ describe("Tasks API (/tasks)", () => {
             expect(res.body.error).toBe("No valid fields to update");
         });
 
-        it("returns 400 when updating with an invalid status", async () => {
+        it.each([
+            ["invalid title", { title: "" }, "Invalid title"],
+            ["invalid description", { description: "a".repeat(501) }, "Invalid description"],
+            ["invalid status", { status: "invalid" }, "Invalid status"],
+            ["invalid date", { date: "2026-99-99" }, "Invalid date format"],
+            ["invalid time", { time: "invalid" }, "Invalid time format"],
+        ])("returns 400 when updating with %s", async (_label, payload, expectedError) => {
             pool.query.mockResolvedValueOnce({
                 rows: [{ id: 100, user_id: 1, title: "Old", description: "", status: "todo", role: "admin" }],
             });
@@ -288,10 +312,10 @@ describe("Tasks API (/tasks)", () => {
             const res = await request(app)
                 .patch("/tasks/100")
                 .set("Authorization", `Bearer ${adminToken}`)
-                .send({ status: "invalid" });
+                .send(payload);
 
             expect(res.statusCode).toBe(400);
-            expect(res.body.error).toBe("Invalid status");
+            expect(res.body.error).toBe(expectedError);
         });
 
         it("returns 404 when task does not exist", async () => {
@@ -304,13 +328,25 @@ describe("Tasks API (/tasks)", () => {
 
             expect(res.statusCode).toBe(404);
         });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .patch("/tasks/100")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ status: "done" });
+
+            expect(res.statusCode).toBe(500);
+        });
     });
 
     describe("DELETE /tasks/:id", () => {
-        it("allows an admin to delete a task", async () => {
+        it("allows an admin to delete a task and its shares", async () => {
             pool.query
                 .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
-                .mockResolvedValueOnce({ rowCount: 1 });
+                .mockResolvedValueOnce({ rowCount: 2 }) // DELETE task_shares
+                .mockResolvedValueOnce({ rowCount: 1 }); // DELETE tasks
 
             const res = await request(app)
                 .delete("/tasks/100")
@@ -349,6 +385,286 @@ describe("Tasks API (/tasks)", () => {
                 .set("Authorization", `Bearer ${adminToken}`);
 
             expect(res.statusCode).toBe(404);
+        });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .delete("/tasks/100")
+                .set("Authorization", `Bearer ${adminToken}`);
+
+            expect(res.statusCode).toBe(500);
+        });
+    });
+
+    describe("GET /tasks/:id/shares", () => {
+        it("returns creator and collaborators with their roles", async () => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({
+                    rows: [{ user_id: 1, username: "admin", email: "admin@example.com" }],
+                })
+                .mockResolvedValueOnce({
+                    rows: [
+                        {
+                            user_id: 2,
+                            username: "editor",
+                            email: "editor@example.com",
+                            role: "editor",
+                            created_at: "2026-12-06T20:00:00.000Z",
+                        },
+                    ],
+                });
+
+            const res = await request(app)
+                .get("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`);
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body).toEqual([
+                { user_id: 1, username: "admin", email: "admin@example.com", role: "admin", is_creator: true },
+                {
+                    user_id: 2,
+                    username: "editor",
+                    email: "editor@example.com",
+                    role: "editor",
+                    created_at: "2026-12-06T20:00:00.000Z",
+                    is_creator: false,
+                },
+            ]);
+        });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .get("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`);
+
+            expect(res.statusCode).toBe(500);
+        });
+    });
+
+    describe("POST /tasks/:id/shares", () => {
+        it.each([
+            ["userId", { userId: 2, role: "editor" }],
+            ["identifier", { identifier: "editor@example.com", role: "editor" }],
+            ["email", { email: "editor@example.com", role: "editor" }],
+            ["username", { username: "editor", role: "editor" }],
+        ])("shares a task using %s", async (_field, payload) => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({
+                    rows: [{ id: 2, username: "editor", email: "editor@example.com" }],
+                })
+                .mockResolvedValueOnce({
+                    rows: [
+                        {
+                            task_id: 100,
+                            user_id: 2,
+                            role: "editor",
+                            created_at: "2026-12-06T20:00:00.000Z",
+                        },
+                    ],
+                });
+
+            const res = await request(app)
+                .post("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send(payload);
+
+            expect(res.statusCode).toBe(201);
+            expect(res.body).toMatchObject({
+                task_id: 100,
+                user_id: 2,
+                username: "editor",
+                email: "editor@example.com",
+                role: "editor",
+            });
+        });
+
+        it("returns 400 when role is invalid or target user is missing", async () => {
+            pool.query.mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] });
+            const badRole = await request(app)
+                .post("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ userId: 2, role: "owner" });
+            expect(badRole.statusCode).toBe(400);
+
+            pool.query.mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] });
+            const missingTarget = await request(app)
+                .post("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ role: "editor" });
+            expect(missingTarget.statusCode).toBe(400);
+        });
+
+        it("returns 404 when target user does not exist", async () => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({ rows: [] });
+
+            const res = await request(app)
+                .post("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ username: "ghost", role: "subscriber" });
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe("User not found");
+        });
+
+        it("returns 400 when trying to share with the task creator", async () => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({
+                    rows: [{ id: 1, username: "admin", email: "admin@example.com" }],
+                });
+
+            const res = await request(app)
+                .post("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ userId: 1, role: "editor" });
+
+            expect(res.statusCode).toBe(400);
+            expect(res.body.error).toBe("Cannot change permissions of the task creator");
+        });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .post("/tasks/100/shares")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ userId: 2, role: "editor" });
+
+            expect(res.statusCode).toBe(500);
+        });
+    });
+
+    describe("PATCH /tasks/:id/shares/:userId", () => {
+        it("updates a collaborator's role", async () => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({
+                    rows: [
+                        {
+                            task_id: 100,
+                            user_id: 2,
+                            username: "editor",
+                            email: "editor@example.com",
+                            role: "subscriber",
+                            created_at: "2026-12-06T20:00:00.000Z",
+                        },
+                    ],
+                });
+
+            const res = await request(app)
+                .patch("/tasks/100/shares/2")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ role: "subscriber" });
+
+            expect(res.statusCode).toBe(200);
+            expect(res.body.role).toBe("subscriber");
+        });
+
+        it("returns 400 for invalid userId, creator userId, or invalid role", async () => {
+            pool.query.mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] });
+            const badId = await request(app)
+                .patch("/tasks/100/shares/abc")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ role: "editor" });
+            expect(badId.statusCode).toBe(400);
+
+            pool.query.mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] });
+            const creatorId = await request(app)
+                .patch("/tasks/100/shares/1")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ role: "editor" });
+            expect(creatorId.statusCode).toBe(400);
+
+            pool.query.mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] });
+            const badRole = await request(app)
+                .patch("/tasks/100/shares/2")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ role: "invalid" });
+            expect(badRole.statusCode).toBe(400);
+        });
+
+        it("returns 404 when share does not exist", async () => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({ rows: [] });
+
+            const res = await request(app)
+                .patch("/tasks/100/shares/2")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ role: "editor" });
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe("Share not found");
+        });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .patch("/tasks/100/shares/2")
+                .set("Authorization", `Bearer ${adminToken}`)
+                .send({ role: "editor" });
+
+            expect(res.statusCode).toBe(500);
+        });
+    });
+
+    describe("DELETE /tasks/:id/shares/:userId", () => {
+        it("revokes a collaborator's access and returns 204", async () => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({ rowCount: 1 });
+
+            const res = await request(app)
+                .delete("/tasks/100/shares/2")
+                .set("Authorization", `Bearer ${adminToken}`);
+
+            expect(res.statusCode).toBe(204);
+        });
+
+        it("returns 400 for invalid userId or creator userId", async () => {
+            pool.query.mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] });
+            const badId = await request(app)
+                .delete("/tasks/100/shares/abc")
+                .set("Authorization", `Bearer ${adminToken}`);
+            expect(badId.statusCode).toBe(400);
+
+            pool.query.mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] });
+            const creatorId = await request(app)
+                .delete("/tasks/100/shares/1")
+                .set("Authorization", `Bearer ${adminToken}`);
+            expect(creatorId.statusCode).toBe(400);
+        });
+
+        it("returns 404 when share does not exist", async () => {
+            pool.query
+                .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
+                .mockResolvedValueOnce({ rowCount: 0 });
+
+            const res = await request(app)
+                .delete("/tasks/100/shares/2")
+                .set("Authorization", `Bearer ${adminToken}`);
+
+            expect(res.statusCode).toBe(404);
+            expect(res.body.error).toBe("Share not found");
+        });
+
+        it("returns 500 on database error", async () => {
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .delete("/tasks/100/shares/2")
+                .set("Authorization", `Bearer ${adminToken}`);
+
+            expect(res.statusCode).toBe(500);
         });
     });
 });

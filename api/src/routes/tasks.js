@@ -7,8 +7,8 @@ const router = express.Router();
 
 const VALID_STATUSES = ["todo", "in-progress", "done"];
 const VALID_SHARE_ROLES = ["admin", "editor", "subscriber"];
-const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_REGEX = /^(\d{2}:\d{2}|\d{2}:\d{2}:\d{2})$/;
+const DATE_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/;
 
 // Protect all task and sharing routes
 router.use(authenticateToken);
@@ -35,10 +35,14 @@ function parsePositiveIntId(rawId) {
  * @returns {{ valid: true, value: string } | { valid: false, error: string }}
  */
 function validateTitle(rawTitle) {
-    if (typeof rawTitle !== "string" || rawTitle.length <= 0 || rawTitle.length > 100) {
+    if (typeof rawTitle !== "string") {
         return { valid: false, error: "Invalid title" };
     }
-    return { valid: true, value: sanitizePlainText(rawTitle) };
+    const sanitized = sanitizePlainText(rawTitle).trim();
+    if (sanitized.length === 0 || sanitized.length > 100) {
+        return { valid: false, error: "Invalid title" };
+    }
+    return { valid: true, value: sanitized };
 }
 
 /**
@@ -51,10 +55,55 @@ function validateDescription(rawDescription) {
         return { valid: false, error: "Invalid description" };
     }
     const sanitized = sanitizePlainText(rawDescription);
-    if (/script.*?/i.test(sanitized)) {
+    if (/script/i.test(sanitized)) {
         return { valid: false, error: "Invalid description" };
     }
     return { valid: true, value: sanitized };
+}
+
+/**
+ * Validate an ISO calendar date string (YYYY-MM-DD) and ensure it exists on the calendar.
+ * @param {unknown} rawDate
+ * @returns {{ valid: true, value: string|null } | { valid: false, error: string }}
+ */
+function validateDate(rawDate) {
+    if (rawDate === null || rawDate === undefined) {
+        return { valid: true, value: null };
+    }
+    if (typeof rawDate !== "string") {
+        return { valid: false, error: "Invalid date format" };
+    }
+    const match = DATE_REGEX.exec(rawDate);
+    if (!match) {
+        return { valid: false, error: "Invalid date format" };
+    }
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const parsed = new Date(Date.UTC(year, month - 1, day));
+    if (
+        parsed.getUTCFullYear() !== year ||
+        parsed.getUTCMonth() !== month - 1 ||
+        parsed.getUTCDate() !== day
+    ) {
+        return { valid: false, error: "Invalid date format" };
+    }
+    return { valid: true, value: rawDate };
+}
+
+/**
+ * Validate a 24-hour time string (HH:MM or HH:MM:SS).
+ * @param {unknown} rawTime
+ * @returns {{ valid: true, value: string|null } | { valid: false, error: string }}
+ */
+function validateTime(rawTime) {
+    if (rawTime === null || rawTime === undefined) {
+        return { valid: true, value: null };
+    }
+    if (typeof rawTime !== "string" || !TIME_REGEX.test(rawTime)) {
+        return { valid: false, error: "Invalid time format" };
+    }
+    return { valid: true, value: rawTime };
 }
 
 /**
@@ -65,8 +114,8 @@ function validateDescription(rawDescription) {
 function formatTask(task) {
     return {
         ...task,
-        title: sanitizePlainText(task.title),
-        description: sanitizePlainText(task.description),
+        title: sanitizePlainText(task.title ?? ""),
+        description: sanitizePlainText(task.description ?? ""),
     };
 }
 
@@ -180,10 +229,10 @@ router.get("/", async (req, res) => {
                  CASE
                      WHEN t.user_id = $1 THEN 'admin'
                      ELSE ts.role
-                 END AS role
+                     END AS role
              FROM tasks t
-             LEFT JOIN task_shares ts
-                 ON ts.task_id = t.id AND ts.user_id = $1
+                      LEFT JOIN task_shares ts
+                                ON ts.task_id = t.id AND ts.user_id = $1
              WHERE t.user_id = $1 OR ts.user_id = $1
              ORDER BY t.id ASC`,
             [req.user.id]
@@ -215,7 +264,13 @@ router.get("/:id", async (req, res) => {
 // POST /tasks — Create a new task (creator automatically gets 'admin' role)
 // ---------------------------------------------------------------------------
 router.post("/", async (req, res) => {
-    const { title: rawTitle, description: rawDescription = "", status = "todo", date, time } = req.body || {};
+    const {
+        title: rawTitle,
+        description: rawDescription = "",
+        status = "todo",
+        date: rawDate,
+        time: rawTime,
+    } = req.body || {};
 
     const titleCheck = validateTitle(rawTitle);
     if (!titleCheck.valid) {
@@ -231,25 +286,32 @@ router.post("/", async (req, res) => {
         return res.status(400).json({ error: "Invalid status" });
     }
 
-    if (date && (typeof date !== "string" || !DATE_REGEX.test(date))) {
-        return res.status(400).json({ error: "Invalid date format" });
+    const dateCheck = validateDate(rawDate);
+    if (!dateCheck.valid) {
+        return res.status(400).json({ error: dateCheck.error });
     }
 
-    if (time && (typeof time !== "string" || !TIME_REGEX.test(time))) {
-        return res.status(400).json({ error: "Invalid time format" });
+    const timeCheck = validateTime(rawTime);
+    if (!timeCheck.valid) {
+        return res.status(400).json({ error: timeCheck.error });
     }
 
     try {
-        const id = Date.now();
-
         const { rows } = await pool.query(
-            `INSERT INTO tasks (id, user_id, title, description, status, date, time)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)
+            `INSERT INTO tasks (user_id, title, description, status, date, time)
+             VALUES ($1, $2, $3, $4, $5, $6)
              RETURNING *`,
-            [id, req.user.id, titleCheck.value, descriptionCheck.value, status, date ?? null, time ?? null]
+            [
+                req.user.id,
+                titleCheck.value,
+                descriptionCheck.value,
+                status,
+                dateCheck.value,
+                timeCheck.value,
+            ]
         );
 
-        return res.status(201).json({ ...rows[0], role: "admin" });
+        return res.status(201).json(formatTask({ ...rows[0], role: "admin" }));
     } catch (err) {
         console.error("POST /tasks error:", err);
         return res.status(500).json({ error: "Internal server error" });
@@ -295,18 +357,20 @@ router.patch("/:id", async (req, res) => {
         }
 
         if (body.date !== undefined) {
-            if (body.date !== null && (typeof body.date !== "string" || !DATE_REGEX.test(body.date))) {
-                return res.status(400).json({ error: "Invalid date format" });
+            const dateCheck = validateDate(body.date);
+            if (!dateCheck.valid) {
+                return res.status(400).json({ error: dateCheck.error });
             }
-            values.push(body.date);
+            values.push(dateCheck.value);
             updates.push(`date = $${values.length}`);
         }
 
         if (body.time !== undefined) {
-            if (body.time !== null && (typeof body.time !== "string" || !TIME_REGEX.test(body.time))) {
-                return res.status(400).json({ error: "Invalid time format" });
+            const timeCheck = validateTime(body.time);
+            if (!timeCheck.valid) {
+                return res.status(400).json({ error: timeCheck.error });
             }
-            values.push(body.time);
+            values.push(timeCheck.value);
             updates.push(`time = $${values.length}`);
         }
 
@@ -319,7 +383,7 @@ router.patch("/:id", async (req, res) => {
             `UPDATE tasks
              SET ${updates.join(", ")}
              WHERE id = $${values.length}
-             RETURNING *`,
+                 RETURNING *`,
             values
         );
 
@@ -331,13 +395,14 @@ router.patch("/:id", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// DELETE /tasks/:id — Delete a task (allowed for 'admin' only)
+// DELETE /tasks/:id — Delete a task and its shares (allowed for 'admin' only)
 // ---------------------------------------------------------------------------
 router.delete("/:id", async (req, res) => {
     try {
         const task = await requireTaskAccess(req, res, ["admin"]);
         if (!task) return;
 
+        await pool.query("DELETE FROM task_shares WHERE task_id = $1", [task.id]);
         await pool.query("DELETE FROM tasks WHERE id = $1", [task.id]);
         return res.status(204).send();
     } catch (err) {
@@ -362,22 +427,25 @@ router.get("/:id/shares", async (req, res) => {
         const sharesResult = await pool.query(
             `SELECT u.id AS user_id, u.username, u.email, ts.role, ts.created_at
              FROM task_shares ts
-             JOIN users u ON u.id = ts.user_id
+                      JOIN users u ON u.id = ts.user_id
              WHERE ts.task_id = $1
              ORDER BY u.username ASC`,
             [task.id]
         );
-
-        const creator = creatorResult.rows[0]
-            ? { ...creatorResult.rows[0], role: "admin", is_creator: true }
-            : null;
 
         const collaborators = sharesResult.rows.map((row) => ({
             ...row,
             is_creator: false,
         }));
 
-        return res.status(200).json(creator ? [creator, ...collaborators] : collaborators);
+        if (creatorResult.rows.length > 0) {
+            return res.status(200).json([
+                { ...creatorResult.rows[0], role: "admin", is_creator: true },
+                ...collaborators,
+            ]);
+        }
+
+        return res.status(200).json(collaborators);
     } catch (err) {
         console.error("GET /tasks/:id/shares error:", err);
         return res.status(500).json({ error: "Internal server error" });
@@ -414,9 +482,9 @@ router.post("/:id/shares", async (req, res) => {
         const { rows } = await pool.query(
             `INSERT INTO task_shares (task_id, user_id, role)
              VALUES ($1, $2, $3)
-             ON CONFLICT (task_id, user_id)
+                 ON CONFLICT (task_id, user_id)
              DO UPDATE SET role = EXCLUDED.role
-             RETURNING task_id, user_id, role, created_at`,
+                                     RETURNING task_id, user_id, role, created_at`,
             [task.id, targetUser.id, role]
         );
 
@@ -456,11 +524,11 @@ router.patch("/:id/shares/:userId", async (req, res) => {
         const { rows } = await pool.query(
             `UPDATE task_shares ts
              SET role = $1
-             FROM users u
+                 FROM users u
              WHERE ts.task_id = $2
                AND ts.user_id = $3
                AND u.id = ts.user_id
-             RETURNING ts.task_id, ts.user_id, u.username, u.email, ts.role, ts.created_at`,
+                 RETURNING ts.task_id, ts.user_id, u.username, u.email, ts.role, ts.created_at`,
             [role, task.id, targetUserId]
         );
 
