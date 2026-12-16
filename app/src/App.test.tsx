@@ -1,6 +1,17 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { clarityInit } = vi.hoisted(() => ({
+    clarityInit: vi.fn(),
+}));
+
+vi.mock("@microsoft/clarity", () => ({
+    default: {
+        init: clarityInit,
+    },
+}));
+
 import App from "./App";
 import {
     getCurrentUser,
@@ -46,6 +57,7 @@ describe("App authentication flow", () => {
         mockedLogin.mockReset();
         mockedRegister.mockReset();
         mockedGetCurrentUser.mockReset();
+        clarityInit.mockReset();
     });
 
     it("redirects unauthenticated user from / to /login", () => {
@@ -176,5 +188,39 @@ describe("App authentication flow", () => {
             expect(screen.getByTestId("list-page")).toBeInTheDocument();
             expect(screen.getByText("alice")).toBeInTheDocument();
         });
+    });
+
+    it("ignores late getCurrentUser resolution after unmount", async () => {
+        sessionStorage.setItem("token", "existing-jwt");
+
+        let resolveUser!: (user: User) => void;
+        mockedGetCurrentUser.mockImplementationOnce(
+            () =>
+                new Promise<User>((resolve) => {
+                    resolveUser = resolve;
+                })
+        );
+
+        const { unmount } = render(<App />);
+        unmount();
+
+        await act(async () => {
+            resolveUser(mockUser);
+        });
+
+        expect(mockedGetCurrentUser).toHaveBeenCalledTimes(1);
+    });
+
+    it("initializes Clarity analytics in production mode", async () => {
+        vi.resetModules();
+        vi.stubEnv("PROD", true);
+
+        try {
+            await import("./App");
+            expect(clarityInit).toHaveBeenCalledWith("urha54l92k");
+        } finally {
+            vi.unstubAllEnvs();
+            vi.resetModules();
+        }
     });
 });
