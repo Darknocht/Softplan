@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -147,16 +147,18 @@ describe("App authentication flow", () => {
             screen.getByRole("heading", { name: /create an account/i })
         ).toBeInTheDocument();
 
-        await user.type(screen.getByLabelText(/username/i), "alice");
-        await user.type(
-            screen.getByLabelText(/email address/i),
-            "alice@example.com"
-        );
-        await user.type(screen.getByLabelText(/^password/i), "ValidPass1!");
-        await user.type(
-            screen.getByLabelText(/^confirm password/i),
-            "ValidPass1!"
-        );
+        fireEvent.change(screen.getByLabelText(/username/i), {
+            target: { value: "alice" },
+        });
+        fireEvent.change(screen.getByLabelText(/email address/i), {
+            target: { value: "alice@example.com" },
+        });
+        fireEvent.change(screen.getByLabelText(/^password/i), {
+            target: { value: "ValidPass1!" },
+        });
+        fireEvent.change(screen.getByLabelText(/^confirm password/i), {
+            target: { value: "ValidPass1!" },
+        });
         await user.click(
             screen.getByRole("button", { name: /create account/i })
         );

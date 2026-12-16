@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { AxiosError, type InternalAxiosRequestConfig } from "axios";
 import { MemoryRouter } from "react-router-dom";
@@ -20,6 +20,31 @@ function renderRegister(onLogin = vi.fn()) {
     );
 
     return { onLogin };
+}
+
+function fillRegisterForm({
+    username = "alice",
+    email = "alice@example.com",
+    password = "ValidPass1!",
+    confirmPassword = password,
+}: {
+    username?: string;
+    email?: string;
+    password?: string;
+    confirmPassword?: string;
+} = {}) {
+    fireEvent.change(screen.getByLabelText(/username/i), {
+        target: { value: username },
+    });
+    fireEvent.change(screen.getByLabelText(/email address/i), {
+        target: { value: email },
+    });
+    fireEvent.change(screen.getByLabelText(/^password/i), {
+        target: { value: password },
+    });
+    fireEvent.change(screen.getByLabelText(/^confirm password/i), {
+        target: { value: confirmPassword },
+    });
 }
 
 function createAxiosError(status?: number, data: unknown = {}): AxiosError {
@@ -132,16 +157,7 @@ describe("Register UI", () => {
         const user = userEvent.setup();
         renderRegister();
 
-        await user.type(screen.getByLabelText(/username/i), "a");
-        await user.type(
-            screen.getByLabelText(/email address/i),
-            "alice@example.com"
-        );
-        await user.type(screen.getByLabelText(/^password/i), "ValidPass1!");
-        await user.type(
-            screen.getByLabelText(/^confirm password/i),
-            "ValidPass1!"
-        );
+        fillRegisterForm({ username: "a" });
         await user.click(
             screen.getByRole("button", { name: /create account/i })
         );
@@ -151,8 +167,7 @@ describe("Register UI", () => {
         );
         expect(mockedRegister).not.toHaveBeenCalled();
 
-        await user.clear(screen.getByLabelText(/username/i));
-        await user.type(screen.getByLabelText(/username/i), "alice@test");
+        fillRegisterForm({ username: "alice@test" });
         await user.click(
             screen.getByRole("button", { name: /create account/i })
         );
@@ -167,13 +182,7 @@ describe("Register UI", () => {
         const user = userEvent.setup();
         renderRegister();
 
-        await user.type(screen.getByLabelText(/username/i), "alice");
-        await user.type(
-            screen.getByLabelText(/email address/i),
-            "alice@example.com"
-        );
-        await user.type(screen.getByLabelText(/^password/i), "weak");
-        await user.type(screen.getByLabelText(/^confirm password/i), "weak");
+        fillRegisterForm({ password: "weak", confirmPassword: "weak" });
         await user.click(
             screen.getByRole("button", { name: /create account/i })
         );
@@ -183,13 +192,10 @@ describe("Register UI", () => {
         );
         expect(mockedRegister).not.toHaveBeenCalled();
 
-        await user.clear(screen.getByLabelText(/^password/i));
-        await user.clear(screen.getByLabelText(/^confirm password/i));
-        await user.type(screen.getByLabelText(/^password/i), "ValidPass1!");
-        await user.type(
-            screen.getByLabelText(/^confirm password/i),
-            "Different1!"
-        );
+        fillRegisterForm({
+            password: "ValidPass1!",
+            confirmPassword: "Different1!",
+        });
         await user.click(
             screen.getByRole("button", { name: /create account/i })
         );
@@ -215,16 +221,10 @@ describe("Register UI", () => {
 
         const { onLogin } = renderRegister();
 
-        await user.type(screen.getByLabelText(/username/i), "  alice  ");
-        await user.type(
-            screen.getByLabelText(/email address/i),
-            "  alice@example.com  "
-        );
-        await user.type(screen.getByLabelText(/^password/i), "ValidPass1!");
-        await user.type(
-            screen.getByLabelText(/^confirm password/i),
-            "ValidPass1!"
-        );
+        fillRegisterForm({
+            username: "  alice  ",
+            email: "  alice@example.com  ",
+        });
         await user.click(
             screen.getByRole("button", { name: /create account/i })
         );
@@ -255,16 +255,7 @@ describe("Register UI", () => {
 
         const { onLogin } = renderRegister();
 
-        await user.type(screen.getByLabelText(/username/i), "alice");
-        await user.type(
-            screen.getByLabelText(/email address/i),
-            "alice@example.com"
-        );
-        await user.type(screen.getByLabelText(/^password/i), "ValidPass1!");
-        await user.type(
-            screen.getByLabelText(/^confirm password/i),
-            "ValidPass1!"
-        );
+        fillRegisterForm();
 
         const submitButton = screen.getByRole("button", {
             name: /create account/i,
@@ -338,19 +329,7 @@ describe("Register UI", () => {
 
             const { onLogin } = renderRegister();
 
-            await user.type(screen.getByLabelText(/username/i), "alice");
-            await user.type(
-                screen.getByLabelText(/email address/i),
-                "alice@example.com"
-            );
-            await user.type(
-                screen.getByLabelText(/^password/i),
-                "ValidPass1!"
-            );
-            await user.type(
-                screen.getByLabelText(/^confirm password/i),
-                "ValidPass1!"
-            );
+            fillRegisterForm();
             await user.click(
                 screen.getByRole("button", { name: /create account/i })
             );
