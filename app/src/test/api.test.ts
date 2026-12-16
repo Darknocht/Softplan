@@ -19,7 +19,7 @@ vi.mock("axios", async (importOriginal) => {
 });
 
 import axios, { AxiosError } from "axios";
-import { getCurrentUser, login } from "../api.ts";
+import { getCurrentUser, login, register } from "../api.ts";
 import type { LoginResponse, User } from "../api.ts";
 
 function makeResponse<T>(
@@ -179,6 +179,57 @@ describe("api auth & login", () => {
             );
 
             expect(sessionStorage.getItem("token")).toBe("valid-jwt");
+            expect(expiredListener).not.toHaveBeenCalled();
+        } finally {
+            window.removeEventListener("auth:expired", expiredListener);
+        }
+    });
+
+    it("sends registration payload to POST auth/register and returns token and user", async () => {
+        const expected: LoginResponse = {
+            token: "jwt-register-123",
+            user: mockUser,
+        };
+
+        mockAdapter.mockImplementation(async (config) =>
+            makeResponse(config, expected, 201)
+        );
+
+        const result = await register(
+            "alice",
+            "alice@example.com",
+            "Secret123!"
+        );
+
+        expect(result).toEqual(expected);
+        expect(mockAdapter).toHaveBeenCalledTimes(1);
+
+        const requestConfig = mockAdapter.mock.calls[0][0];
+        expect(requestConfig.method).toBe("post");
+        expect(requestConfig.url).toBe("auth/register");
+        expect(requestConfig.baseURL).toBe("http://localhost:3000");
+        expect(requestConfig.headers.Authorization).toBeUndefined();
+        expect(JSON.parse(requestConfig.data as string)).toEqual({
+            username: "alice",
+            email: "alice@example.com",
+            password: "Secret123!",
+        });
+    });
+
+    it("rejects with AxiosError on register 409 conflict without dispatching auth:expired", async () => {
+        const expiredListener = vi.fn();
+        window.addEventListener("auth:expired", expiredListener);
+
+        mockAdapter.mockImplementation(async (config) => {
+            throw makeAxiosError(config, 409, "Email already in use");
+        });
+
+        try {
+            await expect(
+                register("alice", "alice@example.com", "Secret123!")
+            ).rejects.toSatisfy((err: unknown) => axios.isAxiosError(err));
+
+            expect(sessionStorage.getItem("token")).toBeNull();
             expect(expiredListener).not.toHaveBeenCalled();
         } finally {
             window.removeEventListener("auth:expired", expiredListener);

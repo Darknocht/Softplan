@@ -2,10 +2,17 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
-import { getCurrentUser, login, type LoginResponse, type User } from "./api";
+import {
+    getCurrentUser,
+    login,
+    register,
+    type LoginResponse,
+    type User,
+} from "./api";
 
 vi.mock("./api", () => ({
     login: vi.fn(),
+    register: vi.fn(),
     getCurrentUser: vi.fn(),
 }));
 
@@ -22,6 +29,7 @@ vi.mock("./pages/About.tsx", () => ({
 }));
 
 const mockedLogin = vi.mocked(login);
+const mockedRegister = vi.mocked(register);
 const mockedGetCurrentUser = vi.mocked(getCurrentUser);
 
 describe("App authentication flow", () => {
@@ -36,6 +44,7 @@ describe("App authentication flow", () => {
         sessionStorage.clear();
         window.history.pushState({}, "", "/");
         mockedLogin.mockReset();
+        mockedRegister.mockReset();
         mockedGetCurrentUser.mockReset();
     });
 
@@ -118,6 +127,52 @@ describe("App authentication flow", () => {
             expect(
                 screen.getByRole("heading", { name: /welcome back!/i })
             ).toBeInTheDocument();
+        });
+    });
+
+    it("navigates to /register, registers user, persists token, and redirects to /", async () => {
+        const user = userEvent.setup();
+        const response: LoginResponse = {
+            token: "jwt-registered-token",
+            user: mockUser,
+        };
+        mockedRegister.mockResolvedValueOnce(response);
+
+        render(<App />);
+
+        await user.click(screen.getByRole("link", { name: /sign up/i }));
+
+        expect(window.location.pathname).toBe("/register");
+        expect(
+            screen.getByRole("heading", { name: /create an account/i })
+        ).toBeInTheDocument();
+
+        await user.type(screen.getByLabelText(/username/i), "alice");
+        await user.type(
+            screen.getByLabelText(/email address/i),
+            "alice@example.com"
+        );
+        await user.type(screen.getByLabelText(/^password/i), "ValidPass1!");
+        await user.type(
+            screen.getByLabelText(/^confirm password/i),
+            "ValidPass1!"
+        );
+        await user.click(
+            screen.getByRole("button", { name: /create account/i })
+        );
+
+        await waitFor(() => {
+            expect(mockedRegister).toHaveBeenCalledWith(
+                "alice",
+                "alice@example.com",
+                "ValidPass1!"
+            );
+            expect(sessionStorage.getItem("token")).toBe(
+                "jwt-registered-token"
+            );
+            expect(window.location.pathname).toBe("/");
+            expect(screen.getByTestId("list-page")).toBeInTheDocument();
+            expect(screen.getByText("alice")).toBeInTheDocument();
         });
     });
 });
