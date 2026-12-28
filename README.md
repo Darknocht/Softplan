@@ -186,3 +186,22 @@ The web application runs on `http://localhost:5173`.
 cd app
 npm run build
 ```
+
+### Testing
+Unit and UI tests use Vitest with React Testing Library (`./app/src/test/` and `./app/src/App.test.tsx`):
+
+- Run all tests once:
+  ```bash
+  cd app
+  npm test
+  ```
+- Run tests in watch mode:
+  ```bash
+  cd app
+  npm run test:watch
+  ```
+- Run tests with code coverage (generates console summary, `./app/coverage/index.html`, and `./app/coverage/lcov.info`):
+  ```bash
+  cd app
+  npm run test:coverage
+  ```

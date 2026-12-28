@@ -1,8 +1,11 @@
+
 import axios from "axios";
 import type {Task} from "./Task";
 import dayjs from "dayjs";
 import customParseFormat from "dayjs/plugin/customParseFormat";
+
 dayjs.extend(customParseFormat);
+
 //ngrok http 3000 --url leary-tanisha-preeffectually.ngrok-free.dev to execute nrgok command
 
 const API_URL =
@@ -13,7 +16,53 @@ const API_URL =
 const api = axios.create({
     baseURL: API_URL,
     //Our API is located on port 3000 locally or on the Render server
-})
+});
+
+// Authentication types
+export interface User {
+    id: number | string;
+    username: string;
+    email: string;
+    created_at: string;
+}
+
+export interface LoginResponse {
+    token: string;
+    user: User;
+}
+
+// Add the authentication token to API requests
+api.interceptors.request.use((config) => {
+    const token = sessionStorage.getItem("token");
+
+    if (token) {
+        config.headers.Authorization = `Bearer ${token}`;
+    }
+
+    return config;
+});
+
+// Handle invalid or expired authentication tokens
+api.interceptors.response.use(
+    (response) => response,
+    (error: unknown) => {
+        if (axios.isAxiosError(error)) {
+            const token = sessionStorage.getItem("token");
+
+            if (
+                error.response?.status === 401 &&
+                error.config?.url !== "auth/login" &&
+                token &&
+                error.config?.headers?.Authorization === `Bearer ${token}`
+            ) {
+                sessionStorage.removeItem("token");
+                window.dispatchEvent(new Event("auth:expired"));
+            }
+        }
+
+        return Promise.reject(error);
+    }
+);
 
 //GET api/tasks
 export async function getTasks(): Promise<Task[]> {
@@ -46,7 +95,7 @@ export async function createTask(task: Omit<Task, "id">): Promise<Task> {
 }
 
 //PATCH api/tasks:{id}
-export async function updateTaskStatus(id: number, status: Task["status"]): Promise<Task>{
+export async function updateTaskStatus(id: number, status: Task["status"]): Promise<Task> {
     //We need only the status of the task
     const res = await api.patch(`tasks/${id}`, {status});
     const d = res.data;
@@ -61,4 +110,39 @@ export async function updateTaskStatus(id: number, status: Task["status"]): Prom
 export async function deleteTask(id: number): Promise<void> {
     //We return nothing, so we don't need a variable
     await api.delete(`tasks/${id}`);
+}
+
+// POST /auth/login
+export async function login(
+    email: string,
+    password: string
+): Promise<LoginResponse> {
+    const res = await api.post<LoginResponse>("auth/login", {
+        email,
+        password
+    });
+
+    return res.data;
+}
+
+// GET /auth/me
+export async function getCurrentUser(): Promise<User> {
+    const res = await api.get<User>("auth/me");
+
+    return res.data;
+}
+
+// POST /auth/register
+export async function register(
+    username: string,
+    email: string,
+    password: string
+): Promise<LoginResponse> {
+    const res = await api.post<LoginResponse>("auth/register", {
+        username,
+        email,
+        password
+    });
+
+    return res.data;
 }
