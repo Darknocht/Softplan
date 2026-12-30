@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username_lower ON users (LOWER(username));
 
 CREATE TABLE IF NOT EXISTS tasks (
-    id          BIGINT PRIMARY KEY,
+    id          BIGSERIAL PRIMARY KEY,
     user_id     BIGINT       NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     title       VARCHAR(100) NOT NULL,
     description VARCHAR(500) NOT NULL DEFAULT '',
