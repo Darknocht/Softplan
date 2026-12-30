@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node src/index.js",
     "test": "npx jest --coverage",
-    "dev": "npx nodemon src/index.js"
+    "dev": "npx nodemon src/index.js",
+    "reset": "docker compose down -v && docker compose up -d"
   },
   "keywords": [],
   "author": "",
