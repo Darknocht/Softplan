@@ -24,6 +24,9 @@ import {
     deleteTask,
     getCurrentUser,
     getTasks,
+    getTaskShares,
+    searchUsers,
+    shareTask,
     login,
     register,
     updateTaskStatus,
@@ -435,5 +438,47 @@ describe("api tasks", () => {
         expect(mockAdapter).toHaveBeenCalledTimes(1);
         expect(mockAdapter.mock.calls[0][0].method).toBe("delete");
         expect(mockAdapter.mock.calls[0][0].url).toBe("tasks/7");
+    });
+});
+
+describe("Issue 4 – sharing API", () => {
+    beforeEach(() => {
+        mockAdapter.mockReset();
+        sessionStorage.setItem("token", "active-session");
+    });
+
+    it("sends the search term as q and the current session as a Bearer token", async () => {
+        const users = [{ id: 5, username: "Sam", email: "sam@example.test" }];
+        mockAdapter.mockImplementation(async config => makeResponse(config, users));
+        expect(await searchUsers("Sam")).toEqual(users);
+        const request = mockAdapter.mock.calls[0][0];
+        expect(request).toMatchObject({ method: "get", url: "/users/search", params: { q: "Sam" } });
+        expect(request.headers.Authorization).toBe("Bearer active-session");
+    });
+
+    it("uses the current task and session to load existing shares", async () => {
+        mockAdapter.mockImplementation(async config => makeResponse(config, []));
+        expect(await getTaskShares(42)).toEqual([]);
+        const request = mockAdapter.mock.calls[0][0];
+        expect(request).toMatchObject({ method: "get", url: "/tasks/42/shares" });
+        expect(request.headers.Authorization).toBe("Bearer active-session");
+    });
+
+    it("posts only identifier and role and accepts a string task ID", async () => {
+        const member = { user_id: "5", username: "Sam", email: "sam@example.test", role: "editor" };
+        mockAdapter.mockImplementation(async config => makeResponse(config, member, 201));
+        expect(await shareTask("42", member.email, "editor")).toEqual(member);
+        const request = mockAdapter.mock.calls[0][0];
+        expect(request).toMatchObject({ method: "post", url: "/tasks/42/shares" });
+        expect(request.headers.Authorization).toBe("Bearer active-session");
+        expect(JSON.parse(request.data as string)).toEqual({ identifier: member.email, role: "editor" });
+    });
+
+    it("keeps the session when the server refuses a share with 403", async () => {
+        mockAdapter.mockImplementation(async config => { throw makeAxiosError(config, 403); });
+        await expect(shareTask(42, "sam@example.test", "admin")).rejects.toMatchObject({
+            response: { status: 403 },
+        });
+        expect(sessionStorage.getItem("token")).toBe("active-session");
     });
 });

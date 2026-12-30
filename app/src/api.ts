@@ -146,3 +146,43 @@ export async function register(
 
     return res.data;
 }
+
+// Task sharing
+
+export type ShareRole = NonNullable<Task["role"]>;
+
+export interface SearchUser {
+    id: number | string;
+    username: string;
+    email: string;
+}
+
+export interface TaskShare {
+    user_id: number | string;
+    username: string;
+    email: string;
+    role: ShareRole;
+    is_creator?: boolean;
+}
+
+type TaskId = number | string;
+
+// The request interceptor supplies the active session for all three endpoints.
+export async function searchUsers(query: string): Promise<SearchUser[]> {
+    const res = await api.get<SearchUser[]>("/users/search", { params: { q: query } });
+    return res.data;
+}
+
+export async function getTaskShares(taskId: TaskId): Promise<TaskShare[]> {
+    const res = await api.get<TaskShare[]>(`/tasks/${taskId}/shares`);
+    return res.data;
+}
+
+export async function shareTask(
+    taskId: TaskId,
+    identifier: string,
+    role: ShareRole
+): Promise<TaskShare> {
+    const res = await api.post<TaskShare>(`/tasks/${taskId}/shares`, { identifier, role });
+    return res.data;
+}

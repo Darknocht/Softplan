@@ -21,6 +21,7 @@ describe("TaskList", () => {
         {
             id: 1,
             title: "Write tests",
+            role: "admin",
             description: "Cover components",
             status: "todo",
             date: dayjs("2026-12-16"),

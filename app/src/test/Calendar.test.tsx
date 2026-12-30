@@ -25,6 +25,7 @@ describe("Calendar page", () => {
         {
             id: 1,
             title: "Today task",
+            role: "admin",
             description: "Due today",
             status: "todo",
             date: today,

@@ -18,6 +18,7 @@ import DeleteIcon from '@mui/icons-material/Delete';
 import CloseIcon from '@mui/icons-material/Close';
 import type { Task } from '../Task';
 import { deleteTask, updateTaskStatus } from '../api';
+import { ShareTaskDialog } from './ShareTaskDialog';
 
 interface Props {
     task: Task;
@@ -32,8 +33,10 @@ const colorTask = (status: string) => {
 };
 
 export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }) => {
-    // State to manage the visibility of the delete confirmation popup
+    const isAdmin = task.role === 'admin';
+    const canEdit = isAdmin || task.role === 'editor';
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+    const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
 
     // Open the confirmation dialog
     const handleOpenDeleteDialog = () => {
@@ -47,12 +50,14 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
 
     // Final execution of the deletion after user confirmation
     const handleDelete = async () => {
+        if (!isAdmin) return;
         await deleteTask(task.id);
         onTaskDeleted?.(task.id);
         handleCloseDeleteDialog();
     };
 
     const handleStatusChange = async (status: Task['status']) => {
+        if (!canEdit) return;
         const updated = await updateTaskStatus(task.id, status);
         onTaskUpdated?.(updated);
     };
@@ -60,6 +65,7 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
     return (
         <ListItem alignItems="flex-start" sx={{ px: 0, mb: 1 }}>
             <ListItemText
+                disableTypography
                 style={{ backgroundColor: 'white', borderRadius: 10, border: '1px solid #D9D9D9' }}
                 secondary={
                     <>
@@ -110,6 +116,7 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                             size="small"
                             select
                             label="Status"
+                            disabled={!canEdit}
                             value={task.status}
                             onChange={(e) =>
                                 handleStatusChange(e.target.value as Task['status'])
@@ -121,23 +128,24 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                             <MenuItem value="done">Done</MenuItem>
                         </TextField>
 
-                        {/* Trigger button for the confirmation popup */}
-                        <Button
-                            onClick={handleOpenDeleteDialog}
-                            color="error"
-                            variant="contained"
-                            startIcon={<DeleteIcon />}
-                            sx={{
-                                mt: 2,
-                                float: 'right',
-                                mr: 2,
-                                textTransform: 'none',
-                                borderRadius: 8,
-                                boxShadow: 3,
-                            }}
-                        >
-                            Delete
-                        </Button>
+                        {isAdmin && (
+                            <Button
+                                onClick={handleOpenDeleteDialog}
+                                color="error"
+                                variant="contained"
+                                startIcon={<DeleteIcon />}
+                                sx={{
+                                    mt: 2,
+                                    float: 'right',
+                                    mr: 2,
+                                    textTransform: 'none',
+                                    borderRadius: 8,
+                                    boxShadow: 3,
+                                }}
+                            >
+                                Delete
+                            </Button>
+                        )}
 
                         <Typography
                             variant="body1"
@@ -156,7 +164,7 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
 
                         {/* Confirmation Dialog Component */}
                         <Dialog
-                            open={isDeleteDialogOpen}
+                            open={isAdmin && isDeleteDialogOpen}
                             onClose={handleCloseDeleteDialog}
                             aria-labelledby="delete-dialog-title"
                             aria-describedby="delete-dialog-description"
@@ -206,7 +214,26 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                             </DialogActions>
                         </Dialog>
 
-                        <Divider component="li" />
+                        {isAdmin && (
+                            <>
+                                <Button
+                                    variant="outlined"
+                                    onClick={() => setIsShareDialogOpen(true)}
+                                    sx={{ ml: 2, mt: 1, textTransform: 'none' }}
+                                >
+                                    Teilen
+                                </Button>
+
+                                {isShareDialogOpen && (
+                                    <ShareTaskDialog
+                                        taskId={task.id}
+                                        onClose={() => setIsShareDialogOpen(false)}
+                                    />
+                                )}
+                            </>
+                        )}
+
+                        <Divider />
                     </>
                 }
             />

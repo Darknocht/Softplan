@@ -18,6 +18,7 @@ describe("TaskCard", () => {
     const baseTask: Task = {
         id: 42,
         title: "Prepare demo",
+        role: "admin",
         description: "Review slides and code",
         status: "todo",
         date: dayjs("2026-12-20"),
