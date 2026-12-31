@@ -10,14 +10,15 @@ A full-stack task management application with a Node.js/Express REST API backed 
 The back-end uses Node.js and Express.js as a REST API and is located in the `./api/` directory:
 
 - `./docker-compose.yml` defines the PostgreSQL 17 Docker service (`softplan_db`)
-- `./db/init.sql` initializes the database tables (`users`, `tasks`, `task_shares`) and indexes
-- `./db/migrate_add_users.sql`, `./db/migrate_add_task_sharing.sql` & `./db/migrate_tasks_id_identity.sql` provide SQL migrations for existing databases
+- `./db/init.sql` initializes the database tables (`users`, `tasks`, `task_shares`, `task_invitations`) and indexes
+- `./db/migrate_add_users.sql`, `./db/migrate_add_task_sharing.sql`, `./db/migrate_tasks_id_identity.sql` and `./db/migrate_task_invitations.sql` provide SQL migrations for existing databases
 - `./.env.example` provides the template for environment variables (copy to `./.env`)
 - `./src/index.js` starts the HTTP server with `app.listen()` on port `3000`
 - `./src/server.js` configures Express, CORS, Swagger UI, and mounts all API routes
 - `./src/db.js` configures the PostgreSQL connection pool (`pg`)
 - `./src/routes/auth.js` handles user registration, login, and profile retrieval
 - `./src/routes/users.js` handles user search for task sharing
+- `./src/routes/invitations.js` serves the signed-in recipient’s inbox and decisions
 - `./src/routes/tasks.js` handles task CRUD operations and role-based task sharing
 - `./src/middleware/auth.js` validates JWT `Bearer` tokens on protected routes
 - `./src/utils/jwt.js` signs and verifies JWT access tokens
@@ -27,6 +28,17 @@ The back-end uses Node.js and Express.js as a REST API and is located in the `./
 ### Prerequisites
 - [Node.js](https://nodejs.org/) (v18+ recommended)
 - [Docker](https://www.docker.com/) & Docker Compose
+
+### Upgrade an existing sharing database for invitations
+
+Stop the API. From `api/` with the existing local PostgreSQL service running, create a backup and then apply the additive migration (macOS or Linux).
+
+```bash
+docker compose exec -T db pg_dump -U softplan_user -d softplan -Fc > "$HOME/softplan-$(date +%Y%m%d-%H%M%S).dump" &&
+docker compose exec -T db psql -X --single-transaction -v ON_ERROR_STOP=1 -U softplan_user -d softplan < db/migrate_task_invitations.sql
+```
+
+Restart the API and the matching frontend together. Existing members keep their roles. New invitations require acceptance. The SQL is safe to repeat on the expected schema. A fresh volume already includes it via `db/init.sql`. Avoid `npm run reset` on a populated database because it deletes the volume.
 
 ### Database Setup (PostgreSQL with Docker)
 The database runs in a Docker container defined in `./api/docker-compose.yml` (`postgres:17-alpine`).
@@ -83,6 +95,7 @@ Useful Docker commands (run inside `./api/`):
 #### Database Schema
 - **`users`**: `id`, `username` (unique, case-insensitive), `email` (unique), `password_hash` (bcrypt), `created_at`
 - **`tasks`**: `id`, `user_id` (creator FK -> `users.id`), `title` (max 100 chars), `description` (max 500 chars), `status` (`todo`, `in-progress`, `done`), `date`, `time`
+- **`task_invitations`**: pending offers, unique per task and recipient. Accepting consumes the offer and creates membership in one database statement. Declining or cancelling removes the offer.
 - **`task_shares`**: `task_id` (FK -> `tasks.id`), `user_id` (FK -> `users.id`), `role` (`admin`, `editor`, `subscriber`), `created_at`
 
 ### Installation & Running the API
@@ -130,10 +143,16 @@ All `/tasks` routes require a valid JWT token. Users see tasks they created as w
 - **`subscriber`**: read-only access to the task and its collaborator list.
 
 Endpoints:
-- `GET /tasks/:id/shares`: lists the creator and all collaborators with their roles
-- `POST /tasks/:id/shares`: shares a task with another user (by `userId`, `identifier`, `email`, or `username`) and assigns a `role` (`admin` only)
-- `PATCH /tasks/:id/shares/:userId`: updates a collaborator's role (`admin` only)
+- `GET /tasks/:id/shares`: lists members. Administrators also see pending offers with a non-null `invitation_id`
+- `POST /tasks/:id/shares`: invites a user to a role (`admin` only). Use `userId` from the search result. Returns 201 for a new offer, 409 for a duplicate. No task access until acceptance.
+- `PATCH /tasks/:id/shares/:userId`: updates an active collaborator's role (`admin` only)
 - `DELETE /tasks/:id/shares/:userId`: revokes a collaborator's access (`admin` only)
+- `DELETE /tasks/:id/invitations/:invitationId` cancels a pending offer (admin).
+- `GET /invitations` lists only the signed-in recipient’s pending offers, including title, inviter and role.
+- `POST /invitations/:invitationId/accept` or `/decline` answers one invitation. The server takes the role from the invitation.
+- `DELETE /tasks/:id/membership` lets an editor or subscriber leave without deleting the task.
+
+The owner is protected. Administrators cannot demote or remove themselves. Demoting or removing an administrator cancels their pending invitations for that task. A former member can be invited again.
 
 ### Testing
 Tests are located in `./api/test/`:
@@ -141,7 +160,7 @@ Tests are located in `./api/test/`:
 cd api
 npm run test
 ```
-> **Note:** Existing unit tests in `./api/test/` were written for the original JSON-based API and have not yet been updated for PostgreSQL, authentication, and task sharing.
+The invitation route tests mock the database. Also check the full workflow against a separate PostgreSQL test database.
 
 ---
 
@@ -164,7 +183,14 @@ The front-end uses React with TypeScript and Material UI, located in the `./app/
 - `./src/pages/List.tsx` displays the List page
 - `./public` contains static assets and logos
 
-> **Note:** Front-end integration for user authentication and task sharing has not been implemented yet.
+### Sharing a task
+
+1. Select **Share**, search by username or email, choose the exact member and role, then **Send invitation**.
+2. The recipient selects the bell next to **Logout** and chooses **Accept** or **Decline**. Before acceptance, the task body is unavailable.
+3. Under **Shared with**, use the role button next to a member to change permissions, or **Remove** to revoke access. An outstanding offer appears under **Pending invitations**.
+4. Editors can change status. Editors and read-only members can select **Leave task**. The task remains available to others.
+
+The task list, calendar, inbox and open sharing dialog refresh on focus, on visibility changes and every 12 seconds while visible. No email service or external notification provider is needed.
 
 ### Installation
 ```bash

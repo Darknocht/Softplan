@@ -452,7 +452,7 @@ describe("Tasks API (/tasks)", () => {
             ["identifier", { identifier: "editor@example.com", role: "editor" }],
             ["email", { email: "editor@example.com", role: "editor" }],
             ["username", { username: "editor", role: "editor" }],
-        ])("shares a task using %s", async (_field, payload) => {
+        ])("creates an invitation using %s", async (_field, payload) => {
             pool.query
                 .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
                 .mockResolvedValueOnce({
@@ -461,6 +461,7 @@ describe("Tasks API (/tasks)", () => {
                 .mockResolvedValueOnce({
                     rows: [
                         {
+                            invitation_id: "33",
                             task_id: 100,
                             user_id: 2,
                             role: "editor",
@@ -476,6 +477,7 @@ describe("Tasks API (/tasks)", () => {
 
             expect(res.statusCode).toBe(201);
             expect(res.body).toMatchObject({
+                invitation_id: "33",
                 task_id: 100,
                 user_id: 2,
                 username: "editor",

@@ -23,7 +23,7 @@ function parsePositiveIntId(rawId) {
         return null;
     }
     const id = Number(rawId);
-    if (!Number.isInteger(id) || id <= 0) {
+    if (!Number.isSafeInteger(id) || id <= 0) {
         return null;
     }
     return id;
@@ -378,15 +378,20 @@ router.patch("/:id", async (req, res) => {
             return res.status(400).json({ error: "No valid fields to update" });
         }
 
-        values.push(task.id);
+        // Check the current permission again in the write, e.g. after an open tab was demoted.
+        values.push(task.id, req.user.id);
         const { rows } = await pool.query(
-            `UPDATE tasks
+            `UPDATE tasks AS t
              SET ${updates.join(", ")}
-             WHERE id = $${values.length}
-                 RETURNING *`,
+             WHERE t.id = $${values.length - 1}
+               AND (t.user_id = $${values.length} OR EXISTS (
+                   SELECT 1 FROM task_shares s WHERE s.task_id = t.id
+                     AND s.user_id = $${values.length} AND s.role IN ('admin', 'editor')
+               ))
+             RETURNING t.*`,
             values
         );
-
+        if (!rows.length) return res.status(403).json({ error: "Task access changed" });
         return res.status(200).json(formatTask({ ...rows[0], role: task.role }));
     } catch (err) {
         console.error("PATCH /tasks/:id error:", err);
@@ -425,12 +430,16 @@ router.get("/:id/shares", async (req, res) => {
         );
 
         const sharesResult = await pool.query(
-            `SELECT u.id AS user_id, u.username, u.email, ts.role, ts.created_at
-             FROM task_shares ts
-                      JOIN users u ON u.id = ts.user_id
+            `SELECT u.id AS user_id, u.username, u.email, ts.role, ts.created_at,
+                    NULL::bigint AS invitation_id, u.id = $3 AS is_self
+             FROM task_shares ts JOIN users u ON u.id = ts.user_id
              WHERE ts.task_id = $1
-             ORDER BY u.username ASC`,
-            [task.id]
+             UNION ALL
+             SELECT u.id, u.username, u.email, i.role, i.created_at, i.id, false
+             FROM task_invitations i JOIN users u ON u.id = i.user_id
+             WHERE i.task_id = $1 AND $2::boolean
+             ORDER BY username`,
+            [task.id, task.role === "admin", req.user.id]
         );
 
         const collaborators = sharesResult.rows.map((row) => ({
@@ -453,7 +462,7 @@ router.get("/:id/shares", async (req, res) => {
 });
 
 // ---------------------------------------------------------------------------
-// POST /tasks/:id/shares — Share a task with another user ('admin' only)
+// POST creates an invitation only. PATCH changes an existing member's role.
 // ---------------------------------------------------------------------------
 router.post("/:id/shares", async (req, res) => {
     try {
@@ -479,15 +488,26 @@ router.post("/:id/shares", async (req, res) => {
             return res.status(400).json({ error: "Cannot change permissions of the task creator" });
         }
 
+        if (String(targetUser.id) === String(req.user.id)) {
+            return res.status(400).json({ error: "You cannot invite yourself" });
+        }
         const { rows } = await pool.query(
-            `INSERT INTO task_shares (task_id, user_id, role)
-             VALUES ($1, $2, $3)
-                 ON CONFLICT (task_id, user_id)
-             DO UPDATE SET role = EXCLUDED.role
-                                     RETURNING task_id, user_id, role, created_at`,
-            [task.id, targetUser.id, role]
+            `INSERT INTO task_invitations (task_id, user_id, role, invited_by)
+             SELECT t.id, $2, $3, $4 FROM tasks t
+             WHERE t.id = $1 AND t.user_id <> $2
+               AND (t.user_id = $4 OR EXISTS (
+                   SELECT 1 FROM task_shares WHERE task_id = t.id AND user_id = $4 AND role = 'admin'
+               ))
+               AND NOT EXISTS (
+                   SELECT 1 FROM task_shares WHERE task_id = t.id AND user_id = $2
+               )
+             ON CONFLICT (task_id, user_id) DO NOTHING
+             RETURNING id AS invitation_id, task_id, user_id, role, created_at`,
+            [task.id, targetUser.id, role, req.user.id]
         );
-
+        if (!rows.length) {
+            return res.status(409).json({ error: "Already invited, already a member or access changed" });
+        }
         return res.status(201).json({
             ...rows[0],
             username: targetUser.username,
@@ -515,6 +535,9 @@ router.patch("/:id/shares/:userId", async (req, res) => {
         if (String(targetUserId) === String(task.user_id)) {
             return res.status(400).json({ error: "Cannot change permissions of the task creator" });
         }
+        if (String(targetUserId) === String(req.user.id)) {
+            return res.status(400).json({ error: "You cannot manage your own admin access" });
+        }
 
         const { role } = req.body || {};
         if (!VALID_SHARE_ROLES.includes(role)) {
@@ -522,14 +545,24 @@ router.patch("/:id/shares/:userId", async (req, res) => {
         }
 
         const { rows } = await pool.query(
-            `UPDATE task_shares ts
-             SET role = $1
-                 FROM users u
-             WHERE ts.task_id = $2
-               AND ts.user_id = $3
-               AND u.id = ts.user_id
-                 RETURNING ts.task_id, ts.user_id, u.username, u.email, ts.role, ts.created_at`,
-            [role, task.id, targetUserId]
+            `WITH changed AS (
+                 UPDATE task_shares SET role = $1
+                 WHERE task_id = $2 AND user_id = $3
+                   AND EXISTS (
+                       SELECT 1 FROM tasks t WHERE t.id = $2 AND t.user_id <> $3
+                         AND (t.user_id = $4 OR EXISTS (
+                             SELECT 1 FROM task_shares s
+                             WHERE s.task_id = $2 AND s.user_id = $4 AND s.role = 'admin'
+                         ))
+                   )
+                 RETURNING *
+             ), cancelled AS (
+                 DELETE FROM task_invitations i USING changed c
+                 WHERE i.task_id = c.task_id AND i.invited_by = c.user_id AND c.role <> 'admin'
+             )
+             SELECT c.task_id, c.user_id, u.username, u.email, c.role, c.created_at
+             FROM changed c JOIN users u ON u.id = c.user_id`,
+            [role, task.id, targetUserId, req.user.id]
         );
 
         if (rows.length === 0) {
@@ -559,10 +592,28 @@ router.delete("/:id/shares/:userId", async (req, res) => {
         if (String(targetUserId) === String(task.user_id)) {
             return res.status(400).json({ error: "Cannot remove the task creator" });
         }
+        if (String(targetUserId) === String(req.user.id)) {
+            return res.status(400).json({ error: "You cannot manage your own admin access" });
+        }
 
         const { rowCount } = await pool.query(
-            "DELETE FROM task_shares WHERE task_id = $1 AND user_id = $2",
-            [task.id, targetUserId]
+            `WITH removed AS (
+                 DELETE FROM task_shares
+                 WHERE task_id = $1 AND user_id = $2
+                   AND EXISTS (
+                       SELECT 1 FROM tasks t WHERE t.id = $1 AND t.user_id <> $2
+                         AND (t.user_id = $3 OR EXISTS (
+                             SELECT 1 FROM task_shares s
+                             WHERE s.task_id = $1 AND s.user_id = $3 AND s.role = 'admin'
+                         ))
+                   )
+                 RETURNING task_id, user_id
+             ), cancelled AS (
+                 DELETE FROM task_invitations i USING removed r
+                 WHERE i.task_id = r.task_id AND i.invited_by = r.user_id
+             )
+             SELECT user_id FROM removed`,
+            [task.id, targetUserId, req.user.id]
         );
 
         if (rowCount === 0) {
@@ -573,6 +624,42 @@ router.delete("/:id/shares/:userId", async (req, res) => {
     } catch (err) {
         console.error("DELETE /tasks/:id/shares/:userId error:", err);
         return res.status(500).json({ error: "Internal server error" });
+    }
+});
+
+// Cancel only the outstanding invitation. A stale dialog cannot remove an accepted member.
+router.delete("/:id/invitations/:invitationId", async (req, res) => {
+    try {
+        const task = await requireTaskAccess(req, res, ["admin"]);
+        if (!task) return;
+        const id = parsePositiveIntId(req.params.invitationId);
+        if (!id) return res.status(400).json({ error: "Invalid invitation" });
+        const { rowCount } = await pool.query(
+            "DELETE FROM task_invitations WHERE task_id = $1 AND id = $2", [task.id, id]
+        );
+        if (!rowCount) return res.status(404).json({ error: "Invitation unavailable" });
+        res.sendStatus(204);
+    } catch (error) {
+        console.error("Cancel invitation failed:", error);
+        res.status(500).json({ error: "Could not cancel invitation" });
+    }
+});
+
+// The member can only remove their own membership, never the task or another user.
+router.delete("/:id/membership", async (req, res) => {
+    try {
+        const task = await requireTaskAccess(req, res, ["subscriber", "editor"]);
+        if (!task) return;
+        const { rowCount } = await pool.query(
+            `DELETE FROM task_shares
+             WHERE task_id = $1 AND user_id = $2 AND role IN ('subscriber', 'editor')`,
+            [task.id, req.user.id]
+        );
+        if (!rowCount) return res.status(404).json({ error: "Membership unavailable" });
+        res.sendStatus(204);
+    } catch (error) {
+        console.error("Leaving task failed:", error);
+        res.status(500).json({ error: "Could not leave task" });
     }
 });
 

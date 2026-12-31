@@ -1,20 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import {
-    Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+    Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle,
     MenuItem, Stack, TextField, Typography,
 } from "@mui/material";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import SearchIcon from "@mui/icons-material/Search";
 import ShareIcon from "@mui/icons-material/ShareOutlined";
-import { getTaskShares, searchUsers, shareTask } from "../api";
+import { cancelInvitation, getTaskShares, removeMember, searchUsers, shareTask, updateShareRole } from "../api";
 import type { SearchUser, ShareRole, TaskShare } from "../api";
 import type { Task } from "../Task";
-
-const permissions: Record<ShareRole, { label: string; hint: string }> = {
-    subscriber: { label: "Read only", hint: "Can view this task." },
-    editor: { label: "Editor", hint: "Can view this task and change its status." },
-    admin: { label: "Administrator", hint: "Can edit, share and delete this task." },
-};
+import { permissions } from "../permissions";
+import { useLiveList } from "../useLiveList";
+import { AccessRow, type AccessAction } from "./AccessRow";
 
 interface Props {
     task: Pick<Task, "id" | "title">;
@@ -26,33 +23,19 @@ export const ShareTaskDialog = ({ task, onClose }: Props) => {
     const [users, setUsers] = useState<SearchUser[]>([]);
     const [selected, setSelected] = useState<SearchUser | null>(null);
     const [chosenRole, setChosenRole] = useState<ShareRole | null>(null);
-    const [shares, setShares] = useState<TaskShare[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [listError, setListError] = useState("");
+    const load = useCallback(() => getTaskShares(task.id), [task.id]);
+    const { items: shares, loading, failed, refresh } = useLiveList(load);
+    const activeMembers = shares.filter(m => m.invitation_id == null);
+    const pending = shares.filter(m => m.invitation_id != null);
     const [busy, setBusy] = useState<"search" | "save" | null>(null);
     const [error, setError] = useState("");
     const [success, setSuccess] = useState("");
 
-    useEffect(() => {
-        let active = true;
-        getTaskShares(task.id)
-            .then(data => {
-                if (active) setShares(data);
-            })
-            .catch(() => {
-                if (active) setListError("Could not load current access. Reopen this dialog to retry.");
-            })
-            .finally(() => {
-                if (active) setLoading(false);
-            });
-        return () => { active = false; };
-    }, [task.id]);
-
     // PostgreSQL may return an ID as a string even when the client expects a number.
     const existing = selected && shares.find(item => String(item.user_id) === String(selected.id));
     const role = chosenRole ?? existing?.role ?? "subscriber";
-    const canSave = selected && !busy && !loading && !listError
-        && !existing?.is_creator && role !== existing?.role;
+    const locked = existing?.is_creator || existing?.is_self || existing?.invitation_id != null;
+    const canSave = selected && !busy && !loading && !failed && !locked && role !== existing?.role;
 
     function resetSelection() {
         setUsers([]);
@@ -78,26 +61,49 @@ export const ShareTaskDialog = ({ task, onClose }: Props) => {
         }
     }
 
-    async function handleShare() {
-        if (!canSave || !selected) return;
+    async function save(operation: () => Promise<unknown>, message: string, failure: string) {
+        if (busy || loading || failed) return;
         setBusy("save");
         setError("");
+        setSuccess("");
         try {
-            await shareTask(task.id, selected.email, role);
+            await operation();
             resetSelection();
             setQuery("");
-            setSuccess(existing ? "Access updated." : "Task shared successfully.");
-            try {
-                setShares(await getTaskShares(task.id));
-            } catch {
-                setShares([]);
-                setListError("Could not refresh the list. Reopen this dialog to see current access.");
-            }
+            setSuccess(message);
         } catch {
-            setError("Could not share this task. Please try again.");
+            setError(failure);
         } finally {
+            await refresh();
             setBusy(null);
         }
+    }
+
+    function manage(member: TaskShare, action: AccessAction) {
+        if (member.is_creator || member.is_self) return;
+        const fail = "Could not update access. Check the list and try again.";
+        const id = member.invitation_id;
+        if (action === "cancel") {
+            if (id != null) void save(() => cancelInvitation(task.id, id), "Invitation cancelled.", fail);
+        } else if (id == null) {
+            if (action === "remove") {
+                void save(() => removeMember(task.id, member.user_id), "Member removed.", fail);
+            } else if (action !== member.role) {
+                void save(() => updateShareRole(task.id, member.user_id, action), "Access updated.", fail);
+            }
+        }
+    }
+
+    function handleShare() {
+        if (!canSave || !selected) return;
+        if (existing) manage(existing, role);
+        else void save(() => shareTask(task.id, selected.id, role), "Invitation sent.",
+            "Could not send the invitation. Check the list and try again.");
+    }
+
+    function renderMember(member: TaskShare) {
+        return <AccessRow key={`${member.user_id}-${member.invitation_id ?? "active"}-${member.role}`}
+            member={member} disabled={!!busy || failed} onConfirm={manage} />;
     }
 
     const saving = busy === "save";
@@ -116,8 +122,11 @@ export const ShareTaskDialog = ({ task, onClose }: Props) => {
                 {task.title}
             </Typography>
 
-            <DialogContent dividers>
+            <DialogContent dividers data-clarity-mask="true">
                 <Stack spacing={2}>
+                    <Typography variant="body2" color="text.secondary">
+                        New members get access only after they accept your invitation.
+                    </Typography>
                     <Box
                         component="form"
                         onSubmit={event => { event.preventDefault(); void handleSearch(); }}
@@ -174,10 +183,12 @@ export const ShareTaskDialog = ({ task, onClose }: Props) => {
 
                     <TextField
                         select size="small" label="Permission" value={role}
-                        disabled={!!busy || !selected || loading || !!listError || !!existing?.is_creator}
+                        disabled={!!busy || !selected || loading || failed || !!locked}
                         onChange={event => { setChosenRole(event.target.value as ShareRole); setError(""); }}
                         helperText={existing?.is_creator
                             ? "The owner's access cannot be changed."
+                            : existing?.is_self ? "You cannot change your own access."
+                            : existing?.invitation_id != null ? "Invitation pending. Cancel it before inviting again."
                             : permissions[role].hint}
                     >
                         {Object.entries(permissions).map(([value, { label }]) =>
@@ -193,22 +204,21 @@ export const ShareTaskDialog = ({ task, onClose }: Props) => {
                             Shared with
                         </Typography>
                         {loading && <Typography role="status">Loading access…</Typography>}
-                        {listError && <Alert severity="warning">{listError}</Alert>}
+                        {failed && <Alert severity="warning" action={<Button onClick={refresh}>Retry</Button>}>
+                            {success ? "Could not refresh the list." : "Could not load current access."}
+                        </Alert>}
                         <Box component="ul" aria-labelledby="shared-with" sx={{ m: 0, p: 0 }}>
-                            {shares.map(share => (
-                                <Box
-                                    key={share.user_id} component="li"
-                                    sx={{ display: "flex", alignItems: "center", gap: 1, py: 0.8, flexWrap: "wrap" }}
-                                >
-                                    <Typography variant="body2" sx={{ overflowWrap: "anywhere", minWidth: 0 }}>
-                                        {share.username}
-                                    </Typography>
-                                    {share.is_creator && <Typography variant="caption" color="text.secondary">Owner</Typography>}
-                                    <Chip size="small" label={permissions[share.role].label} sx={{ ml: "auto" }} />
-                                </Box>
-                            ))}
+                            {activeMembers.map(renderMember)}
                         </Box>
                     </Box>
+                    {pending.length > 0 && <Box>
+                        <Typography component="h3" variant="subtitle1" fontWeight={600} id="invited">
+                            Pending invitations
+                        </Typography>
+                        <Box component="ul" aria-labelledby="invited" sx={{ m: 0, p: 0 }}>
+                            {pending.map(renderMember)}
+                        </Box>
+                    </Box>}
                 </Stack>
             </DialogContent>
 
@@ -218,7 +228,7 @@ export const ShareTaskDialog = ({ task, onClose }: Props) => {
                     variant="contained" disabled={!canSave} onClick={handleShare}
                     sx={{ textTransform: "none", borderRadius: 8, px: 2.5 }}
                 >
-                    {saving ? "Saving…" : existing ? "Update access" : "Share"}
+                    {saving ? "Saving…" : existing?.invitation_id != null ? "Invited" : existing ? "Update access" : "Send invitation"}
                 </Button>
             </DialogActions>
         </Dialog>

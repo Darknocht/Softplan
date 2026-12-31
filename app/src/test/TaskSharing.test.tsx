@@ -3,12 +3,16 @@ import userEvent from "@testing-library/user-event";
 import dayjs from "dayjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
-import { getCurrentUser, getTasks, getTaskShares, searchUsers, shareTask } from "../api";
+import { cancelInvitation, removeMember, updateShareRole, getCurrentUser, getTasks, getTaskShares, searchUsers, shareTask } from "../api";
 import { TaskCard } from "../components/TaskCard";
 import type { Task } from "../Task";
 
 vi.mock("../api", () => ({
     getCurrentUser: vi.fn(),
+    getInvitations: vi.fn(async () => []),
+    updateShareRole: vi.fn(),
+    cancelInvitation: vi.fn(),
+    removeMember: vi.fn(),
     getTasks: vi.fn(),
     getTaskShares: vi.fn(),
     searchUsers: vi.fn(),
@@ -35,7 +39,7 @@ beforeEach(() => {
     vi.mocked(getTasks).mockResolvedValue([task]);
     vi.mocked(getTaskShares).mockResolvedValue([creator]);
     vi.mocked(searchUsers).mockResolvedValue([member]);
-    vi.mocked(shareTask).mockResolvedValue(editor);
+    vi.mocked(shareTask).mockResolvedValue({ ...editor, invitation_id: 9 });
 });
 
 afterEach(() => {
@@ -56,7 +60,7 @@ async function selectMember() {
     await user.type(dialog.getByLabelText("Username or email"), " Sam ");
     await user.click(dialog.getByRole("button", { name: "Search" }));
     await user.click(await dialog.findByRole("button", { name: /sam@example.test/i }));
-    return { user, dialog, submit: dialog.getByRole("button", { name: "Share" }) };
+    return { user, dialog, submit: dialog.getByRole("button", { name: "Send invitation" }) };
 }
 
 describe("Issue 4 – task sharing", () => {
@@ -84,7 +88,7 @@ describe("Issue 4 – task sharing", () => {
         await user.type(dialog.getByLabelText("Username or email"), "Sam{Enter}");
         expect(searchUsers).toHaveBeenCalledTimes(1);
         expect(await dialog.findByRole("button", { name: /sam@example.test/i })).toBeEnabled();
-        expect(dialog.getByRole("button", { name: "Share" })).toBeDisabled();
+        expect(dialog.getByRole("button", { name: "Send invitation" })).toBeDisabled();
         expect(shareTask).not.toHaveBeenCalled();
     });
 
@@ -113,8 +117,8 @@ describe("Issue 4 – task sharing", () => {
         expect(dialog.getByText(/share and delete/i)).toBeInTheDocument();
         await user.click(dialog.getByRole("button", { name: /sara@example.test/i }));
         expect(permission).toHaveTextContent("Read only");
-        await user.click(dialog.getByRole("button", { name: "Share" }));
-        expect(shareTask).toHaveBeenCalledWith(42, other.email, "subscriber");
+        await user.click(dialog.getByRole("button", { name: "Send invitation" }));
+        expect(shareTask).toHaveBeenCalledWith(42, other.id, "subscriber");
     });
 
     it("preselects existing access and updates the role of the same member", async () => {
@@ -130,7 +134,8 @@ describe("Issue 4 – task sharing", () => {
         await user.click(permission);
         await user.click(await screen.findByRole("option", { name: "Read only" }));
         await user.click(update);
-        expect(shareTask).toHaveBeenCalledWith(42, member.email, "subscriber");
+        expect(updateShareRole).toHaveBeenCalledWith(42, member.id, "subscriber");
+        expect(shareTask).not.toHaveBeenCalled();
         expect(await dialog.findByText("Access updated.")).toBeInTheDocument();
         expect(dialog.getAllByText("Sam")).toHaveLength(1);
     });
@@ -151,12 +156,12 @@ describe("Issue 4 – task sharing", () => {
         await user.type(dialog.getByLabelText("Username or email"), "Nobody");
         await user.click(dialog.getByRole("button", { name: "Search" }));
         expect(await dialog.findByText("No users found.")).toBeInTheDocument();
-        expect(dialog.getByRole("button", { name: "Share" })).toBeDisabled();
+        expect(dialog.getByRole("button", { name: "Send invitation" })).toBeDisabled();
         expect(shareTask).not.toHaveBeenCalled();
     });
 
     it("sends the chosen role once, refreshes shares and returns to read-only", async () => {
-        vi.mocked(getTaskShares).mockResolvedValueOnce([creator]).mockResolvedValue([creator, editor]);
+        vi.mocked(getTaskShares).mockResolvedValueOnce([creator]).mockResolvedValue([creator, { ...editor, invitation_id: 9 }]);
         const { user, dialog, submit } = await selectMember();
         expect(getTaskShares).toHaveBeenCalledWith(42);
         const select = dialog.getByRole("combobox", { name: "Permission" });
@@ -165,8 +170,8 @@ describe("Issue 4 – task sharing", () => {
         await user.click(await screen.findByRole("option", { name: "Editor" }));
         await user.click(submit);
         expect(shareTask).toHaveBeenCalledTimes(1);
-        expect(shareTask).toHaveBeenCalledWith(42, member.email, "editor");
-        const list = within(await dialog.findByRole("list", { name: "Shared with" }));
+        expect(shareTask).toHaveBeenCalledWith(42, member.id, "editor");
+        const list = within(await dialog.findByRole("list", { name: "Pending invitations" }));
         expect(await list.findByText("Sam")).toBeInTheDocument();
         expect(list.getByText("Editor")).toBeInTheDocument();
         expect(getTaskShares).toHaveBeenCalledTimes(2);
@@ -178,9 +183,9 @@ describe("Issue 4 – task sharing", () => {
         vi.mocked(shareTask).mockRejectedValueOnce(new Error("Forbidden"));
         const { user, dialog, submit } = await selectMember();
         await user.click(submit);
-        expect(await dialog.findByText(/Could not share this task/)).toBeInTheDocument();
-        expect(shareTask).toHaveBeenCalledWith(42, member.email, "subscriber");
-        expect(dialog.queryByText(/Task shared/)).not.toBeInTheDocument();
+        expect(await dialog.findByText(/Could not send the invitation/)).toBeInTheDocument();
+        expect(shareTask).toHaveBeenCalledWith(42, member.id, "subscriber");
+        expect(dialog.queryByText(/Invitation sent/)).not.toBeInTheDocument();
         expect(submit).toBeEnabled();
     });
 
@@ -189,7 +194,7 @@ describe("Issue 4 – task sharing", () => {
         const { user, dialog, submit } = await selectMember();
         await user.click(submit);
         expect(await dialog.findByText(/Could not refresh the list/)).toBeInTheDocument();
-        expect(dialog.getByText("Task shared successfully.")).toBeInTheDocument();
+        expect(dialog.getByText("Invitation sent.")).toBeInTheDocument();
         expect(shareTask).toHaveBeenCalledTimes(1);
         expect(submit).toBeDisabled();
     });
@@ -222,5 +227,38 @@ describe("Issue 4 – task sharing", () => {
         expect(submit).toBeDisabled();
         finishLoading([creator]);
         await waitFor(() => expect(submit).toBeEnabled());
+    });
+    it("changes an existing role from the member row without searching", async () => {
+        vi.mocked(getTaskShares).mockResolvedValue([creator, editor]);
+        const { user, dialog } = await openDialog();
+        await user.click(await dialog.findByRole("button", { name: /Change role for Sam/ }));
+        await user.click(await screen.findByRole("menuitem", { name: "Read only" }));
+        expect(updateShareRole).not.toHaveBeenCalled();
+        await user.click(await screen.findByRole("button", { name: "Save role" }));
+        expect(updateShareRole).toHaveBeenCalledWith(42, 2, "subscriber");
+        expect(searchUsers).not.toHaveBeenCalled();
+        expect(await dialog.findByText("Access updated.")).toBeInTheDocument();
+    });
+
+    it("removes a member only after confirmation and protects the owner", async () => {
+        vi.mocked(getTaskShares).mockResolvedValueOnce([creator, editor]);
+        const { user, dialog } = await openDialog();
+        expect(dialog.queryByRole("button", { name: "Remove Alex" })).not.toBeInTheDocument();
+        await user.click(await dialog.findByRole("button", { name: "Remove Sam" }));
+        expect(removeMember).not.toHaveBeenCalled();
+        await user.click(await screen.findByRole("button", { name: "Remove member" }));
+        expect(removeMember).toHaveBeenCalledWith(42, 2);
+        expect(await dialog.findByText("Member removed.")).toBeInTheDocument();
+        expect(dialog.queryByText("Sam")).not.toBeInTheDocument();
+    });
+
+    it("cancels an invitation by invitation ID without deleting a membership", async () => {
+        vi.mocked(getTaskShares).mockResolvedValueOnce([creator, { ...editor, invitation_id: 17 }]);
+        const { user, dialog } = await openDialog();
+        await user.click(await dialog.findByRole("button", { name: "Cancel invitation for Sam" }));
+        await user.click(await screen.findByRole("button", { name: "Cancel invitation" }));
+        expect(cancelInvitation).toHaveBeenCalledWith(42, 17);
+        expect(removeMember).not.toHaveBeenCalled();
+        expect(await dialog.findByText("Invitation cancelled.")).toBeInTheDocument();
     });
 });

@@ -1,3 +1,4 @@
+import { Notifications } from "./components/Notifications";
 
 import { useEffect, useState, useCallback } from 'react';
 import './App.css';
@@ -137,8 +138,8 @@ function App() {
                             justifyContent: "flex-end",
                             alignItems: "center",
                             flexWrap: "wrap",
-                            gap: 2,
-                            px: 2,
+                            gap: 1,
+                            px: 1,
                             mb: 2
                         }}
                     >
@@ -164,6 +165,7 @@ function App() {
                             </Typography>
                         </Box>
 
+                        <Notifications key={user?.id} />
                         <Button
                             variant="outlined"
                             startIcon={<LogoutIcon />}

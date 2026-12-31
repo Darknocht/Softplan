@@ -1,30 +1,15 @@
-import React, { useState, useMemo, useEffect } from 'react';
-import { Box, Tabs, Tab, IconButton, Typography } from '@mui/material';
+import React, { useState, useMemo } from 'react';
+import { Alert, Button, Box, Tabs, Tab, IconButton, Typography } from '@mui/material';
 import ArrowBackIosNewIcon from '@mui/icons-material/ArrowBackIosNew';
 import ArrowForwardIosIcon from '@mui/icons-material/ArrowForwardIos';
 import dayjs, { Dayjs } from 'dayjs';
-import type { Task } from '../Task';
-import { getTasks } from '../api';
+import { useTasks } from '../useLiveList';
 import { TaskCard } from '../components/TaskCard';
 
 export function Calendar() {
     const [tab, setTab] = useState<'day' | 'week' | 'month'>('day');
     const [currentDate, setCurrentDate] = useState<Dayjs>(dayjs());
-    const [tasks, setTasks] = useState<Task[]>([]);
-
-    useEffect(() => {
-        getTasks().then(setTasks).catch(console.error);
-    }, []);
-
-    const handleTaskDeleted = (idDeleted: number) => {
-        setTasks((prevTasks) => prevTasks.filter(t => t.id !== idDeleted));
-    };
-
-    const handleTaskUpdated = (updatedTask: Task) => {
-        setTasks((prevTasks) =>
-            prevTasks.map(t => (t.id === updatedTask.id ? updatedTask : t))
-        );
-    };
+    const { tasks, failed, refresh, handleTaskDeleted, handleTaskUpdated } = useTasks();
 
     const handlePrev = () => setCurrentDate(d => d.subtract(1, tab));
     const handleNext = () => setCurrentDate(d => d.add(1, tab));
@@ -47,7 +32,10 @@ export function Calendar() {
     };
 
     return (
-        <Box sx={{ pb: 10 }}>
+        <Box sx={{ pb: 12 }}>
+            {failed && <Alert severity="warning" action={<Button onClick={refresh}>Retry</Button>}>
+                Could not refresh tasks.
+            </Alert>}
 
             <Box sx={{
                 bgcolor: '#7fd3f9',

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import {
-    ListItem,
+    Alert, Chip, ListItem,
     ListItemText,
     Typography,
     Button,
@@ -17,7 +17,10 @@ import ShareIcon from '@mui/icons-material/ShareOutlined';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CloseIcon from '@mui/icons-material/Close';
 import type { Task } from '../Task';
-import { deleteTask, updateTaskStatus } from '../api';
+import ExitToAppIcon from '@mui/icons-material/ExitToApp';
+import { permissions } from '../permissions';
+import { refreshTasks } from '../useLiveList';
+import { deleteTask, leaveTask, updateTaskStatus } from '../api';
 import { ShareTaskDialog } from './ShareTaskDialog';
 
 interface Props {
@@ -35,6 +38,10 @@ const colorTask = (status: string) => {
 export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }) => {
     const isAdmin = task.role === 'admin';
     const canEdit = isAdmin || task.role === 'editor';
+    const canLeave = task.role === 'subscriber' || task.role === 'editor';
+    const [leaving, setLeaving] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
     const [isShareDialogOpen, setIsShareDialogOpen] = useState(false);
 
@@ -48,18 +55,37 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
         setIsDeleteDialogOpen(false);
     };
 
-    // Final execution of the deletion after user confirmation
-    const handleDelete = async () => {
-        if (!isAdmin) return;
-        await deleteTask(task.id);
-        onTaskDeleted?.(task.id);
-        handleCloseDeleteDialog();
+    const handleExit = async (action: 'leave' | 'delete') => {
+        if (busy || (action === 'leave' ? !canLeave : !isAdmin)) return;
+        setBusy(true);
+        setError('');
+        try {
+            if (action === 'leave') await leaveTask(task.id);
+            else await deleteTask(task.id);
+            onTaskDeleted?.(task.id);
+        } catch {
+            setError(`Could not ${action} this task. Check your access and try again.`);
+            refreshTasks();
+        } finally {
+            setBusy(false);
+            setLeaving(false);
+            handleCloseDeleteDialog();
+        }
     };
 
     const handleStatusChange = async (status: Task['status']) => {
-        if (!canEdit) return;
-        const updated = await updateTaskStatus(task.id, status);
-        onTaskUpdated?.(updated);
+        if (!canEdit || busy) return;
+        setBusy(true);
+        setError('');
+        try {
+            const updated = await updateTaskStatus(task.id, status);
+            onTaskUpdated?.(updated);
+        } catch {
+            setError('Could not change status. Check your access and try again.');
+            refreshTasks();
+        } finally {
+            setBusy(false);
+        }
     };
 
     return (
@@ -120,7 +146,7 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                                 size="small"
                                 select
                                 label="Status"
-                                disabled={!canEdit}
+                                disabled={!canEdit || busy}
                                 value={task.status}
                                 onChange={event => handleStatusChange(event.target.value as Task['status'])}
                                 sx={{ minWidth: 125 }}
@@ -135,6 +161,16 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                                     {task.time ? task.time.format('hh:mm A') : ''}
                                     {task.date ? '  ' + task.date.format('DD/MM/YYYY') : ''}
                                 </Typography>
+                            )}
+
+                            {canLeave && task.role && (
+                                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 'auto', flexWrap: 'wrap' }}>
+                                    <Chip size="small" label={permissions[task.role].label} />
+                                    <Button startIcon={<ExitToAppIcon />} variant="outlined" disabled={busy}
+                                        onClick={() => setLeaving(true)} sx={{ textTransform: 'none', borderRadius: 8 }}>
+                                        Leave task
+                                    </Button>
+                                </Box>
                             )}
 
                             {isAdmin && (
@@ -161,6 +197,22 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                             )}
                         </Box>
 
+                        {error && <Alert severity="error" onClose={() => setError('')}>{error}</Alert>}
+                        <Dialog open={canLeave && leaving}
+                            onClose={busy ? undefined : () => setLeaving(false)}>
+                            <DialogTitle>Leave task?</DialogTitle>
+                            <DialogContent>
+                                <DialogContentText sx={{ overflowWrap: 'anywhere' }}>
+                                    You will lose access to <strong>{task.title}</strong>.
+                                    Other members will keep the task. You will need a new invitation to return.
+                                </DialogContentText>
+                            </DialogContent>
+                            <DialogActions>
+                                <Button autoFocus disabled={busy} onClick={() => setLeaving(false)}>Cancel</Button>
+                                <Button color="error" disabled={busy} onClick={() => handleExit('leave')}>Leave task</Button>
+                            </DialogActions>
+                        </Dialog>
+
                         {isAdmin && isShareDialogOpen && (
                             <ShareTaskDialog task={task} onClose={() => setIsShareDialogOpen(false)} />
                         )}
@@ -168,7 +220,7 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                         {/* Confirmation Dialog Component */}
                         <Dialog
                             open={isAdmin && isDeleteDialogOpen}
-                            onClose={handleCloseDeleteDialog}
+                            onClose={busy ? undefined : handleCloseDeleteDialog}
                             aria-labelledby="delete-dialog-title"
                             aria-describedby="delete-dialog-description"
                         >
@@ -182,7 +234,7 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                                 </DialogContentText>
                             </DialogContent>
                             <DialogActions sx={{ pb: 2, px: 3 }}>
-                                <Button onClick={handleCloseDeleteDialog}
+                                <Button autoFocus disabled={busy} onClick={handleCloseDeleteDialog}
                                         color="inherit"
                                         variant="contained"
                                         startIcon={<CloseIcon />}
@@ -198,7 +250,8 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                                     Cancel
                                 </Button>
                                 <Button
-                                    onClick={handleDelete}
+                                    disabled={busy}
+                                    onClick={() => handleExit('delete')}
                                     color="error"
                                     variant="contained"
                                     startIcon={<DeleteIcon />}
@@ -210,7 +263,6 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                                         borderRadius: 8,
                                         boxShadow: 3,
                                     }}
-                                    autoFocus
                                 >
                                     Delete
                                 </Button>

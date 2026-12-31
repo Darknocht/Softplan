@@ -20,6 +20,7 @@ vi.mock("axios", async (importOriginal) => {
 
 import axios, { AxiosError } from "axios";
 import {
+    answerInvitation, cancelInvitation, getInvitations, leaveTask, removeMember, updateShareRole,
     createTask,
     deleteTask,
     getCurrentUser,
@@ -464,21 +465,48 @@ describe("Issue 4 – sharing API", () => {
         expect(request.headers.Authorization).toBe("Bearer active-session");
     });
 
-    it("posts only identifier and role and accepts a string task ID", async () => {
-        const member = { user_id: "5", username: "Sam", email: "sam@example.test", role: "editor" };
+    it("posts only the selected user ID and role and accepts a string task ID", async () => {
+        const member = { invitation_id: "9", user_id: "5", username: "Sam", email: "sam@example.test", role: "editor" };
         mockAdapter.mockImplementation(async config => makeResponse(config, member, 201));
-        expect(await shareTask("42", member.email, "editor")).toEqual(member);
+        expect(await shareTask("42", member.user_id, "editor")).toEqual(member);
         const request = mockAdapter.mock.calls[0][0];
         expect(request).toMatchObject({ method: "post", url: "/tasks/42/shares" });
         expect(request.headers.Authorization).toBe("Bearer active-session");
-        expect(JSON.parse(request.data as string)).toEqual({ identifier: member.email, role: "editor" });
+        expect(JSON.parse(request.data as string)).toEqual({ userId: member.user_id, role: "editor" });
     });
 
     it("keeps the session when the server refuses a share with 403", async () => {
         mockAdapter.mockImplementation(async config => { throw makeAxiosError(config, 403); });
-        await expect(shareTask(42, "sam@example.test", "admin")).rejects.toMatchObject({
+        await expect(shareTask(42, 5, "admin")).rejects.toMatchObject({
             response: { status: 403 },
         });
         expect(sessionStorage.getItem("token")).toBe("active-session");
+    });
+
+    it("uses the invitation ID for each decision and never supplies a role", async () => {
+        mockAdapter.mockImplementation(async config => makeResponse(config, []));
+        await getInvitations();
+        await answerInvitation("7", "accept");
+        await answerInvitation(8, "decline");
+        expect(mockAdapter.mock.calls.map(([c]) => [c.method, c.url, c.data])).toEqual([
+            ["get", "/invitations", undefined],
+            ["post", "/invitations/7/accept", undefined],
+            ["post", "/invitations/8/decline", undefined],
+        ]);
+    });
+
+    it("distinguishes role, removal, cancellation and leaving without deleting the task", async () => {
+        mockAdapter.mockImplementation(async config => makeResponse(config, {}));
+        await updateShareRole(42, 5, "editor");
+        await removeMember(42, 5);
+        await cancelInvitation(42, 9);
+        await leaveTask(42);
+        expect(mockAdapter.mock.calls.map(([c]) => [c.method, c.url])).toEqual([
+            ["patch", "/tasks/42/shares/5"],
+            ["delete", "/tasks/42/shares/5"],
+            ["delete", "/tasks/42/invitations/9"],
+            ["delete", "/tasks/42/membership"],
+        ]);
+        expect(JSON.parse(mockAdapter.mock.calls[0][0].data as string)).toEqual({ role: "editor" });
     });
 });

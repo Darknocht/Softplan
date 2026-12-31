@@ -25,6 +25,7 @@ vi.mock("./api", () => ({
     login: vi.fn(),
     register: vi.fn(),
     getCurrentUser: vi.fn(),
+    getInvitations: vi.fn(async () => []),
 }));
 
 vi.mock("./pages/List.tsx", () => ({
