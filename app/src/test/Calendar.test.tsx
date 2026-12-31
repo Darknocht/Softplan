@@ -25,6 +25,7 @@ describe("Calendar page", () => {
         {
             id: 1,
             title: "Today task",
+            role: "admin",
             description: "Due today",
             status: "todo",
             date: today,
@@ -159,19 +160,16 @@ describe("Calendar page", () => {
         });
     });
 
-    it("logs error if fetching tasks fails", async () => {
-        const consoleErrorSpy = vi
-            .spyOn(console, "error")
-            .mockImplementation(() => {});
-        const failure = new Error("Network failure");
-        mockedGetTasks.mockRejectedValueOnce(failure);
-
+    it("reports failed loading and offers a retry", async () => {
+        mockedGetTasks.mockRejectedValueOnce(new Error("Network failure"));
+        mockedGetTasks.mockResolvedValueOnce([]);
+        const user = userEvent.setup();
         render(<Calendar />);
-
+        expect(await screen.findByText("Could not refresh tasks.")).toBeInTheDocument();
+        await user.click(screen.getByRole("button", { name: "Retry" }));
         await waitFor(() => {
-            expect(consoleErrorSpy).toHaveBeenCalledWith(failure);
+            expect(screen.queryByText("Could not refresh tasks.")).not.toBeInTheDocument();
         });
-
-        consoleErrorSpy.mockRestore();
+        expect(mockedGetTasks).toHaveBeenCalledTimes(2);
     });
 });

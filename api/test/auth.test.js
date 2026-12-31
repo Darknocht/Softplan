@@ -66,6 +66,9 @@ describe("Auth API (/auth)", () => {
         });
 
         it("returns 400 when username is invalid or contains '@'", async () => {
+            const noBodyRes = await request(app).post("/auth/register");
+            expect(noBodyRes.statusCode).toBe(400);
+
             const shortRes = await request(app)
                 .post("/auth/register")
                 .send({ username: "a", email: "a@example.com", password: "StrongPassword123!" });
@@ -78,6 +81,12 @@ describe("Auth API (/auth)", () => {
         });
 
         it("returns 400 when email is invalid", async () => {
+            const nonStringRes = await request(app)
+                .post("/auth/register")
+                .send({ username: "alexis", email: 123, password: "StrongPassword123!" });
+            expect(nonStringRes.statusCode).toBe(400);
+            expect(nonStringRes.body.error).toBe("Invalid email");
+
             const res = await request(app)
                 .post("/auth/register")
                 .send({ username: "alexis", email: "not-an-email", password: "StrongPassword123!" });
@@ -135,6 +144,21 @@ describe("Auth API (/auth)", () => {
 
             expect(res.statusCode).toBe(409);
             expect(res.body.error).toBe("Username already in use");
+
+            const emailUniqueErr = Object.assign(new Error("duplicate key"), {
+                code: "23505",
+            });
+            pool.query
+                .mockResolvedValueOnce({ rows: [] })
+                .mockResolvedValueOnce({ rows: [] })
+                .mockRejectedValueOnce(emailUniqueErr);
+
+            const emailRes = await request(app)
+                .post("/auth/register")
+                .send({ username: "alexis", email: "new@example.com", password: "StrongPassword123!" });
+
+            expect(emailRes.statusCode).toBe(409);
+            expect(emailRes.body.error).toBe("Email already in use");
         });
 
         it("returns 500 on unexpected database errors", async () => {
@@ -180,6 +204,9 @@ describe("Auth API (/auth)", () => {
         });
 
         it("returns 400 when email or password is missing", async () => {
+            const noBodyRes = await request(app).post("/auth/login");
+            expect(noBodyRes.statusCode).toBe(400);
+
             const res = await request(app)
                 .post("/auth/login")
                 .send({ email: "alexis@example.com" });
@@ -273,6 +300,18 @@ describe("Auth API (/auth)", () => {
 
             expect(res.statusCode).toBe(404);
             expect(res.body.error).toBe("User not found");
+        });
+
+        it("returns 500 on unexpected database errors", async () => {
+            const token = signAccessToken({ id: 10, email: "alexis@example.com", username: "alexis" });
+            pool.query.mockRejectedValueOnce(new Error("DB error"));
+
+            const res = await request(app)
+                .get("/auth/me")
+                .set("Authorization", `Bearer ${token}`);
+
+            expect(res.statusCode).toBe(500);
+            expect(res.body.error).toBe("Internal server error");
         });
     });
 
@@ -371,6 +410,11 @@ describe("Auth API (/auth)", () => {
         });
 
         it("returns 400 when no valid fields are provided", async () => {
+            const noBodyRes = await request(app)
+                .patch("/auth/me")
+                .set("Authorization", `Bearer ${token}`);
+            expect(noBodyRes.statusCode).toBe(400);
+
             const res = await request(app)
                 .patch("/auth/me")
                 .set("Authorization", `Bearer ${token}`)
@@ -456,6 +500,67 @@ describe("Auth API (/auth)", () => {
 
             expect(res.statusCode).toBe(409);
             expect(res.body.error).toBe("Username already in use");
+
+            const oldHash = await bcrypt.hash("OldPassword1!", 4);
+            pool.query
+                .mockResolvedValueOnce({
+                    rows: [
+                        {
+                            id: 10,
+                            username: "alexis",
+                            email: "alexis@example.com",
+                            password_hash: oldHash,
+                        },
+                    ],
+                })
+                .mockResolvedValueOnce({ rows: [{ id: 25 }] }); // conflict on email
+
+            const emailRes = await request(app)
+                .patch("/auth/me")
+                .set("Authorization", `Bearer ${token}`)
+                .send({ email: "taken@example.com", currentPassword: "OldPassword1!" });
+
+            expect(emailRes.statusCode).toBe(409);
+            expect(emailRes.body.error).toBe("Email already in use");
+        });
+
+        it("returns 409 on PostgreSQL unique constraint race condition (23505)", async () => {
+            const usernameErr = Object.assign(new Error("duplicate key"), {
+                code: "23505",
+                constraint: "idx_users_username_lower",
+            });
+            pool.query
+                .mockResolvedValueOnce({
+                    rows: [{ id: 10, username: "alexis", email: "alexis@example.com", password_hash: "hashed" }],
+                })
+                .mockResolvedValueOnce({ rows: [] })
+                .mockRejectedValueOnce(usernameErr);
+
+            const userRes = await request(app)
+                .patch("/auth/me")
+                .set("Authorization", `Bearer ${token}`)
+                .send({ username: "race_user" });
+
+            expect(userRes.statusCode).toBe(409);
+            expect(userRes.body.error).toBe("Username already in use");
+
+            const emailErr = Object.assign(new Error("duplicate key"), {
+                code: "23505",
+            });
+            pool.query
+                .mockResolvedValueOnce({
+                    rows: [{ id: 10, username: "alexis", email: "alexis@example.com", password_hash: "hashed" }],
+                })
+                .mockResolvedValueOnce({ rows: [] })
+                .mockRejectedValueOnce(emailErr);
+
+            const emailRes = await request(app)
+                .patch("/auth/me")
+                .set("Authorization", `Bearer ${token}`)
+                .send({ username: "race_email" });
+
+            expect(emailRes.statusCode).toBe(409);
+            expect(emailRes.body.error).toBe("Email already in use");
         });
 
         it("returns 404 when user no longer exists", async () => {
@@ -536,6 +641,11 @@ describe("Auth API (/auth)", () => {
         });
 
         it("returns 400 when password confirmation is missing", async () => {
+            const noBodyRes = await request(app)
+                .delete("/auth/me")
+                .set("Authorization", `Bearer ${token}`);
+            expect(noBodyRes.statusCode).toBe(400);
+
             const res = await request(app)
                 .delete("/auth/me")
                 .set("Authorization", `Bearer ${token}`)

@@ -8,6 +8,7 @@ import type { Task } from "../Task";
 
 vi.mock("../api", () => ({
     deleteTask: vi.fn(),
+    leaveTask: vi.fn(),
     updateTaskStatus: vi.fn(),
 }));
 
@@ -18,6 +19,7 @@ describe("TaskCard", () => {
     const baseTask: Task = {
         id: 42,
         title: "Prepare demo",
+        role: "admin",
         description: "Review slides and code",
         status: "todo",
         date: dayjs("2026-12-20"),
@@ -136,6 +138,58 @@ describe("TaskCard", () => {
         await waitFor(() => {
             expect(mockedDeleteTask).toHaveBeenCalledWith(42);
             expect(onTaskDeleted).toHaveBeenCalledWith(42);
+            expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        });
+    });
+
+    it("renders time alone when date is null", () => {
+        render(
+            <TaskCard
+                task={{
+                    ...baseTask,
+                    date: null,
+                    time: dayjs("2026-12-20T14:30:00"),
+                }}
+            />
+        );
+
+        expect(screen.getByText("02:30 PM")).toBeInTheDocument();
+        expect(screen.queryByText(/20\/12\/2026/)).not.toBeInTheDocument();
+    });
+
+    it("allows dismissing the error alert after a failed status update", async () => {
+        const user = userEvent.setup();
+        mockedUpdateTaskStatus.mockRejectedValueOnce(new Error("Forbidden"));
+
+        render(<TaskCard task={baseTask} />);
+
+        await user.click(screen.getByRole("combobox", { name: /status/i }));
+        const listbox = await screen.findByRole("listbox");
+        await user.click(within(listbox).getByText("Done"));
+
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent(/Could not change status/);
+
+        await user.click(within(alert).getByRole("button", { name: /close/i }));
+        expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+
+    it("dismisses the leave confirmation dialog via Cancel and Escape", async () => {
+        const user = userEvent.setup();
+
+        render(<TaskCard task={{ ...baseTask, role: "editor" }} />);
+
+        await user.click(screen.getByRole("button", { name: "Leave task" }));
+        const dialog = await screen.findByRole("dialog", { name: "Leave task?" });
+        await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+        await waitFor(() => {
+            expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+        });
+
+        await user.click(screen.getByRole("button", { name: "Leave task" }));
+        expect(await screen.findByRole("dialog", { name: "Leave task?" })).toBeInTheDocument();
+        await user.keyboard("{Escape}");
+        await waitFor(() => {
             expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
         });
     });

@@ -21,6 +21,7 @@ describe("TaskList", () => {
         {
             id: 1,
             title: "Write tests",
+            role: "admin",
             description: "Cover components",
             status: "todo",
             date: dayjs("2026-12-16"),
@@ -111,5 +112,26 @@ describe("TaskList", () => {
             expect(screen.queryByText("Write tests")).not.toBeInTheDocument();
             expect(screen.getByText("Ship release")).toBeInTheDocument();
         });
+    });
+
+    it("shows a warning alert when loading fails and retries successfully", async () => {
+        const user = userEvent.setup();
+        mockedGetTasks
+            .mockRejectedValueOnce(new Error("Network error"))
+            .mockResolvedValueOnce(initialTasks);
+
+        render(<TaskList reload={false} />);
+
+        expect(
+            await screen.findByText("Could not refresh tasks.")
+        ).toBeInTheDocument();
+
+        await user.click(screen.getByRole("button", { name: "Retry" }));
+
+        expect(await screen.findByText("Write tests")).toBeInTheDocument();
+        expect(
+            screen.queryByText("Could not refresh tasks.")
+        ).not.toBeInTheDocument();
+        expect(mockedGetTasks).toHaveBeenCalledTimes(2);
     });
 });

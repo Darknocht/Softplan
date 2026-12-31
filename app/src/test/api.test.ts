@@ -20,10 +20,14 @@ vi.mock("axios", async (importOriginal) => {
 
 import axios, { AxiosError } from "axios";
 import {
+    answerInvitation, cancelInvitation, getInvitations, leaveTask, removeMember, updateShareRole,
     createTask,
     deleteTask,
     getCurrentUser,
     getTasks,
+    getTaskShares,
+    searchUsers,
+    shareTask,
     login,
     register,
     updateTaskStatus,
@@ -435,5 +439,74 @@ describe("api tasks", () => {
         expect(mockAdapter).toHaveBeenCalledTimes(1);
         expect(mockAdapter.mock.calls[0][0].method).toBe("delete");
         expect(mockAdapter.mock.calls[0][0].url).toBe("tasks/7");
+    });
+});
+
+describe("Issue 4 – sharing API", () => {
+    beforeEach(() => {
+        mockAdapter.mockReset();
+        sessionStorage.setItem("token", "active-session");
+    });
+
+    it("sends the search term as q and the current session as a Bearer token", async () => {
+        const users = [{ id: 5, username: "Sam", email: "sam@example.test" }];
+        mockAdapter.mockImplementation(async config => makeResponse(config, users));
+        expect(await searchUsers("Sam")).toEqual(users);
+        const request = mockAdapter.mock.calls[0][0];
+        expect(request).toMatchObject({ method: "get", url: "/users/search", params: { q: "Sam" } });
+        expect(request.headers.Authorization).toBe("Bearer active-session");
+    });
+
+    it("uses the current task and session to load existing shares", async () => {
+        mockAdapter.mockImplementation(async config => makeResponse(config, []));
+        expect(await getTaskShares(42)).toEqual([]);
+        const request = mockAdapter.mock.calls[0][0];
+        expect(request).toMatchObject({ method: "get", url: "/tasks/42/shares" });
+        expect(request.headers.Authorization).toBe("Bearer active-session");
+    });
+
+    it("posts only the selected user ID and role and accepts a string task ID", async () => {
+        const member = { invitation_id: "9", user_id: "5", username: "Sam", email: "sam@example.test", role: "editor" };
+        mockAdapter.mockImplementation(async config => makeResponse(config, member, 201));
+        expect(await shareTask("42", member.user_id, "editor")).toEqual(member);
+        const request = mockAdapter.mock.calls[0][0];
+        expect(request).toMatchObject({ method: "post", url: "/tasks/42/shares" });
+        expect(request.headers.Authorization).toBe("Bearer active-session");
+        expect(JSON.parse(request.data as string)).toEqual({ userId: member.user_id, role: "editor" });
+    });
+
+    it("keeps the session when the server refuses a share with 403", async () => {
+        mockAdapter.mockImplementation(async config => { throw makeAxiosError(config, 403); });
+        await expect(shareTask(42, 5, "admin")).rejects.toMatchObject({
+            response: { status: 403 },
+        });
+        expect(sessionStorage.getItem("token")).toBe("active-session");
+    });
+
+    it("uses the invitation ID for each decision and never supplies a role", async () => {
+        mockAdapter.mockImplementation(async config => makeResponse(config, []));
+        await getInvitations();
+        await answerInvitation("7", "accept");
+        await answerInvitation(8, "decline");
+        expect(mockAdapter.mock.calls.map(([c]) => [c.method, c.url, c.data])).toEqual([
+            ["get", "/invitations", undefined],
+            ["post", "/invitations/7/accept", undefined],
+            ["post", "/invitations/8/decline", undefined],
+        ]);
+    });
+
+    it("distinguishes role, removal, cancellation and leaving without deleting the task", async () => {
+        mockAdapter.mockImplementation(async config => makeResponse(config, {}));
+        await updateShareRole(42, 5, "editor");
+        await removeMember(42, 5);
+        await cancelInvitation(42, 9);
+        await leaveTask(42);
+        expect(mockAdapter.mock.calls.map(([c]) => [c.method, c.url])).toEqual([
+            ["patch", "/tasks/42/shares/5"],
+            ["delete", "/tasks/42/shares/5"],
+            ["delete", "/tasks/42/invitations/9"],
+            ["delete", "/tasks/42/membership"],
+        ]);
+        expect(JSON.parse(mockAdapter.mock.calls[0][0].data as string)).toEqual({ role: "editor" });
     });
 });

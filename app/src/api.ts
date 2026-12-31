@@ -146,3 +146,77 @@ export async function register(
 
     return res.data;
 }
+
+// Task sharing
+
+export type ShareRole = NonNullable<Task["role"]>;
+
+export interface SearchUser {
+    id: number | string;
+    username: string;
+    email: string;
+}
+
+export interface TaskShare {
+    user_id: number | string;
+    username: string;
+    email: string;
+    role: ShareRole;
+    is_creator?: boolean;
+    is_self?: boolean;
+    invitation_id?: number | string | null;
+}
+
+type TaskId = number | string;
+
+// The request interceptor supplies the active session for authenticated requests.
+export async function searchUsers(query: string): Promise<SearchUser[]> {
+    const res = await api.get<SearchUser[]>("/users/search", { params: { q: query } });
+    return res.data;
+}
+
+export async function getTaskShares(taskId: TaskId): Promise<TaskShare[]> {
+    const res = await api.get<TaskShare[]>(`/tasks/${taskId}/shares`);
+    return res.data;
+}
+
+export async function shareTask(
+    taskId: TaskId,
+    userId: TaskId,
+    role: ShareRole
+): Promise<TaskShare> {
+    const res = await api.post<TaskShare>(`/tasks/${taskId}/shares`, { userId, role });
+    return res.data;
+}
+
+export interface Invitation {
+    id: TaskId;
+    title: string;
+    inviter: string;
+    role: ShareRole;
+    created_at: string;
+}
+
+export async function getInvitations(): Promise<Invitation[]> {
+    return (await api.get<Invitation[]>("/invitations")).data;
+}
+
+export async function answerInvitation(id: TaskId, decision: "accept" | "decline"): Promise<void> {
+    await api.post(`/invitations/${id}/${decision}`);
+}
+
+export async function updateShareRole(taskId: TaskId, userId: TaskId, role: ShareRole): Promise<void> {
+    await api.patch(`/tasks/${taskId}/shares/${userId}`, { role });
+}
+
+export async function removeMember(taskId: TaskId, userId: TaskId): Promise<void> {
+    await api.delete(`/tasks/${taskId}/shares/${userId}`);
+}
+
+export async function cancelInvitation(taskId: TaskId, id: TaskId): Promise<void> {
+    await api.delete(`/tasks/${taskId}/invitations/${id}`);
+}
+
+export async function leaveTask(taskId: TaskId): Promise<void> {
+    await api.delete(`/tasks/${taskId}/membership`);
+}

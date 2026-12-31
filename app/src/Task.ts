@@ -10,4 +10,6 @@ export interface Task {
     status: "todo" | "in-progress" | "done"; //a Task has a status between this 3 String values
     date: Dayjs | null;
     time: Dayjs | null;
+
+    role?: "admin" | "editor" | "subscriber";
 }

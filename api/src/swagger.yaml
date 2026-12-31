@@ -290,7 +290,7 @@ paths:
       operationId: listTaskShares
       responses:
         "200":
-          description: List of task creator and collaborators with their roles.
+          description: Active members and, for administrators only, pending offers marked by invitation_id.
           content:
             application/json:
               schema:
@@ -306,8 +306,8 @@ paths:
     post:
       tags:
         - sharing
-      summary: Share a task with another user (admin only)
-      description: Grants 'admin', 'editor', or 'subscriber' access to a user identified by userId, identifier (username or email), email, or username.
+      summary: Invite a user to a task (admin only)
+      description: Creates a pending invitation. Use the selected userId. Access starts only after acceptance. Use PATCH for existing members.
       security:
         - BearerAuth: []
       parameters:
@@ -336,11 +336,17 @@ paths:
                   $ref: "#/components/schemas/ShareRole"
       responses:
         "201":
-          description: Task shared or role updated.
+          description: Invitation created. No access has been granted.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/TaskShare"
+                allOf:
+                  - $ref: "#/components/schemas/TaskShare"
+                  - type: object
+                    required: [invitation_id]
+                    properties:
+                      invitation_id:
+                        type: [integer, string]
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -349,6 +355,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: Already invited, already a member or administrator access changed.
   /tasks/{id}/shares/{userId}:
     patch:
       tags:
@@ -407,6 +415,85 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /invitations:
+    get:
+      tags: [sharing]
+      summary: List my pending invitations
+      operationId: listInvitations
+      security: [{ BearerAuth: [] }]
+      responses:
+        "200":
+          description: Pending invitations without task descriptions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Invitation"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /invitations/{invitationId}/{decision}:
+    post:
+      tags: [sharing]
+      summary: Accept the stored role or decline the offer as the recipient
+      operationId: answerInvitation
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/invitationId"
+        - name: decision
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [accept, decline]
+      responses:
+        "204":
+          description: Decision recorded and invitation consumed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /tasks/{id}/invitations/{invitationId}:
+    delete:
+      tags: [sharing]
+      summary: Cancel a pending invitation (admin only)
+      operationId: cancelInvitation
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/id"
+        - $ref: "#/components/parameters/invitationId"
+      responses:
+        "204":
+          description: Invitation cancelled.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /tasks/{id}/membership:
+    delete:
+      tags: [sharing]
+      summary: Leave a task as the signed-in editor or subscriber
+      operationId: leaveTask
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/id"
+      responses:
+        "204":
+          description: Membership removed. Other members keep access.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     BearerAuth:
@@ -414,6 +501,21 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    Invitation:
+      type: object
+      required: [id, title, inviter, role, created_at]
+      properties:
+        id:
+          type: [integer, string]
+        title:
+          type: string
+        inviter:
+          type: string
+        role:
+          $ref: "#/components/schemas/ShareRole"
+        created_at:
+          type: string
+          format: date-time
     ShareRole:
       type: string
       enum: [admin, editor, subscriber]
@@ -540,9 +642,9 @@ components:
       type: object
       properties:
         task_id:
-          type: integer
+          type: [integer, string]
         user_id:
-          type: integer
+          type: [integer, string]
         username:
           type: string
         email:
@@ -557,7 +659,7 @@ components:
       type: object
       properties:
         user_id:
-          type: integer
+          type: [integer, string]
         username:
           type: string
         email:
@@ -567,6 +669,11 @@ components:
           $ref: "#/components/schemas/ShareRole"
         is_creator:
           type: boolean
+        is_self:
+          type: boolean
+        invitation_id:
+          type: [integer, string, "null"]
+          description: Present and non-null only for pending invitations.
         created_at:
           type: string
           format: date-time
@@ -610,6 +717,13 @@ components:
           schema:
             $ref: "#/components/schemas/ErrorResponse"
   parameters:
+    invitationId:
+      name: invitationId
+      in: path
+      required: true
+      schema:
+        type: integer
+        minimum: 1
     id:
       name: id
       in: path

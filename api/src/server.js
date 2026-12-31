@@ -21,5 +21,6 @@ app.use("/api-docs/", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 app.use("/auth", authRoutes);
 app.use("/users", userRoutes);
 app.use("/tasks", taskRoutes);
+app.use("/invitations", require("./routes/invitations"));
 
 module.exports = app;

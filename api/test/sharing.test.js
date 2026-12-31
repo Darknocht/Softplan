@@ -81,7 +81,7 @@ describe("Task Sharing API (/tasks/:id/shares)", () => {
     });
 
     describe("POST /tasks/:id/shares", () => {
-        it("allows an admin to share a task by identifier (username or email)", async () => {
+        it("allows an admin to invite a collaborator by identifier (username or email)", async () => {
             pool.query
                 .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
                 .mockResolvedValueOnce({
@@ -90,6 +90,7 @@ describe("Task Sharing API (/tasks/:id/shares)", () => {
                 .mockResolvedValueOnce({
                     rows: [
                         {
+                            invitation_id: "33",
                             task_id: 100,
                             user_id: 2,
                             role: "editor",
@@ -105,6 +106,7 @@ describe("Task Sharing API (/tasks/:id/shares)", () => {
 
             expect(res.statusCode).toBe(201);
             expect(res.body).toEqual({
+                invitation_id: "33",
                 task_id: 100,
                 user_id: 2,
                 username: "editor",
@@ -114,7 +116,7 @@ describe("Task Sharing API (/tasks/:id/shares)", () => {
             });
         });
 
-        it("allows an admin to share a task by userId", async () => {
+        it("allows an admin to invite a collaborator by userId", async () => {
             pool.query
                 .mockResolvedValueOnce({ rows: [{ id: 100, user_id: 1, role: "admin" }] })
                 .mockResolvedValueOnce({
@@ -123,6 +125,7 @@ describe("Task Sharing API (/tasks/:id/shares)", () => {
                 .mockResolvedValueOnce({
                     rows: [
                         {
+                            invitation_id: "33",
                             task_id: 100,
                             user_id: 3,
                             role: "subscriber",
