@@ -46,17 +46,17 @@ afterEach(() => {
 async function openDialog() {
     const user = userEvent.setup();
     render(<TaskCard task={task} />);
-    await user.click(screen.getByRole("button", { name: "Teilen" }));
-    const dialog = within(await screen.findByRole("dialog", { name: "Aufgabe teilen" }));
+    await user.click(screen.getByRole("button", { name: "Share" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Share task" }));
     return { user, dialog };
 }
 
 async function selectMember() {
     const { user, dialog } = await openDialog();
-    await user.type(dialog.getByLabelText("Benutzername oder E-Mail"), " Sam ");
-    await user.click(dialog.getByRole("button", { name: "Suchen" }));
+    await user.type(dialog.getByLabelText("Username or email"), " Sam ");
+    await user.click(dialog.getByRole("button", { name: "Search" }));
     await user.click(await dialog.findByRole("button", { name: /sam@example.test/i }));
-    return { user, dialog, submit: dialog.getByRole("button", { name: "Teilen" }) };
+    return { user, dialog, submit: dialog.getByRole("button", { name: "Share" }) };
 }
 
 describe("Issue 4 – task sharing", () => {
@@ -64,37 +64,94 @@ describe("Issue 4 – task sharing", () => {
         window.history.replaceState({}, "", path);
         render(<App />);
         expect(await screen.findByText(task.title)).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Teilen" })).toBeEnabled();
+        expect(screen.getByRole("button", { name: "Share" })).toBeEnabled();
         expect(getTaskShares).not.toHaveBeenCalled();
     });
 
     it.each(["editor", "subscriber", undefined] as const)(
         "restricts task actions for role %s", (role) => {
             render(<TaskCard task={{ ...task, role }} />);
-            expect(screen.queryByRole("button", { name: "Teilen" })).not.toBeInTheDocument();
+            expect(screen.queryByRole("button", { name: "Share" })).not.toBeInTheDocument();
             expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
             const status = screen.getByRole("combobox", { name: /status/i });
             expect(status.getAttribute("aria-disabled") === "true").toBe(role !== "editor");
         }
     );
 
+    it("names the current task and lets Enter search without granting access", async () => {
+        const { user, dialog } = await openDialog();
+        expect(dialog.getByText(task.title)).toBeInTheDocument();
+        await user.type(dialog.getByLabelText("Username or email"), "Sam{Enter}");
+        expect(searchUsers).toHaveBeenCalledTimes(1);
+        expect(await dialog.findByRole("button", { name: /sam@example.test/i })).toBeEnabled();
+        expect(dialog.getByRole("button", { name: "Share" })).toBeDisabled();
+        expect(shareTask).not.toHaveBeenCalled();
+    });
+
+    it("displays the owner's role as a label and keeps the dialog usable on search errors", async () => {
+        vi.mocked(searchUsers).mockRejectedValueOnce(new Error("Network error"));
+        const { user, dialog } = await openDialog();
+        const list = within(await dialog.findByRole("list", { name: "Shared with" }));
+        expect(await list.findByText("Administrator")).toBeInTheDocument();
+        expect(list.getByText("Owner")).toBeInTheDocument();
+        await user.type(dialog.getByLabelText("Username or email"), "Sam{Enter}");
+        expect(await dialog.findByText(/Could not search/)).toBeInTheDocument();
+        await user.click(dialog.getByRole("button", { name: "Search" }));
+        expect(await dialog.findByRole("button", { name: /sam@example.test/i })).toBeEnabled();
+        expect(shareTask).not.toHaveBeenCalled();
+    });
+
+    it("never carries an administrator selection over to another result", async () => {
+        const other = { id: 3, username: "Sara", email: "sara@example.test" };
+        vi.mocked(searchUsers).mockResolvedValue([member, other]);
+        const { user, dialog } = await openDialog();
+        await user.type(dialog.getByLabelText("Username or email"), "Sa{Enter}");
+        await user.click(await dialog.findByRole("button", { name: /sam@example.test/i }));
+        const permission = dialog.getByRole("combobox", { name: "Permission" });
+        await user.click(permission);
+        await user.click(await screen.findByRole("option", { name: "Administrator" }));
+        expect(dialog.getByText(/share and delete/i)).toBeInTheDocument();
+        await user.click(dialog.getByRole("button", { name: /sara@example.test/i }));
+        expect(permission).toHaveTextContent("Read only");
+        await user.click(dialog.getByRole("button", { name: "Share" }));
+        expect(shareTask).toHaveBeenCalledWith(42, other.email, "subscriber");
+    });
+
+    it("preselects existing access and updates the role of the same member", async () => {
+        vi.mocked(getTaskShares).mockResolvedValueOnce([creator, editor])
+            .mockResolvedValue([creator, { ...editor, role: "subscriber" }]);
+        const { user, dialog } = await openDialog();
+        await user.type(dialog.getByLabelText("Username or email"), "Sam{Enter}");
+        await user.click(await dialog.findByRole("button", { name: /sam@example.test/i }));
+        const permission = dialog.getByRole("combobox", { name: "Permission" });
+        const update = dialog.getByRole("button", { name: "Update access" });
+        expect(permission).toHaveTextContent("Editor");
+        expect(update).toBeDisabled();
+        await user.click(permission);
+        await user.click(await screen.findByRole("option", { name: "Read only" }));
+        await user.click(update);
+        expect(shareTask).toHaveBeenCalledWith(42, member.email, "subscriber");
+        expect(await dialog.findByText("Access updated.")).toBeInTheDocument();
+        expect(dialog.getAllByText("Sam")).toHaveLength(1);
+    });
+
     it("trims the query and invalidates a selection when the query changes", async () => {
         const { user, dialog, submit } = await selectMember();
         expect(searchUsers).toHaveBeenCalledWith("Sam");
         expect(submit).toBeEnabled();
-        await user.clear(dialog.getByLabelText("Benutzername oder E-Mail"));
+        await user.clear(dialog.getByLabelText("Username or email"));
         expect(submit).toBeDisabled();
-        expect(dialog.getByRole("button", { name: "Suchen" })).toBeDisabled();
+        expect(dialog.getByRole("button", { name: "Search" })).toBeDisabled();
         expect(shareTask).not.toHaveBeenCalled();
     });
 
     it("does not allow sharing an empty search result", async () => {
         vi.mocked(searchUsers).mockResolvedValue([]);
         const { user, dialog } = await openDialog();
-        await user.type(dialog.getByLabelText("Benutzername oder E-Mail"), "Nobody");
-        await user.click(dialog.getByRole("button", { name: "Suchen" }));
-        expect(await dialog.findByText("Kein Benutzer gefunden.")).toBeInTheDocument();
-        expect(dialog.getByRole("button", { name: "Teilen" })).toBeDisabled();
+        await user.type(dialog.getByLabelText("Username or email"), "Nobody");
+        await user.click(dialog.getByRole("button", { name: "Search" }));
+        expect(await dialog.findByText("No users found.")).toBeInTheDocument();
+        expect(dialog.getByRole("button", { name: "Share" })).toBeDisabled();
         expect(shareTask).not.toHaveBeenCalled();
     });
 
@@ -102,26 +159,28 @@ describe("Issue 4 – task sharing", () => {
         vi.mocked(getTaskShares).mockResolvedValueOnce([creator]).mockResolvedValue([creator, editor]);
         const { user, dialog, submit } = await selectMember();
         expect(getTaskShares).toHaveBeenCalledWith(42);
-        const select = dialog.getByRole("combobox", { name: "Berechtigung" });
-        expect(select).toHaveTextContent("Nur lesen");
+        const select = dialog.getByRole("combobox", { name: "Permission" });
+        expect(select).toHaveTextContent("Read only");
         await user.click(select);
-        await user.click(await screen.findByRole("option", { name: "Bearbeiten" }));
+        await user.click(await screen.findByRole("option", { name: "Editor" }));
         await user.click(submit);
         expect(shareTask).toHaveBeenCalledTimes(1);
         expect(shareTask).toHaveBeenCalledWith(42, member.email, "editor");
-        expect(await dialog.findByText("Sam – editor")).toBeInTheDocument();
+        const list = within(await dialog.findByRole("list", { name: "Shared with" }));
+        expect(await list.findByText("Sam")).toBeInTheDocument();
+        expect(list.getByText("Editor")).toBeInTheDocument();
         expect(getTaskShares).toHaveBeenCalledTimes(2);
         expect(submit).toBeDisabled();
-        expect(select).toHaveTextContent("Nur lesen");
+        expect(select).toHaveTextContent("Read only");
     });
 
     it("keeps the selection on a rejected share and never reports success", async () => {
         vi.mocked(shareTask).mockRejectedValueOnce(new Error("Forbidden"));
         const { user, dialog, submit } = await selectMember();
         await user.click(submit);
-        expect(await dialog.findByText(/Aufgabe konnte nicht geteilt werden/)).toBeInTheDocument();
+        expect(await dialog.findByText(/Could not share this task/)).toBeInTheDocument();
         expect(shareTask).toHaveBeenCalledWith(42, member.email, "subscriber");
-        expect(dialog.queryByText(/erfolgreich geteilt/)).not.toBeInTheDocument();
+        expect(dialog.queryByText(/Task shared/)).not.toBeInTheDocument();
         expect(submit).toBeEnabled();
     });
 
@@ -129,10 +188,31 @@ describe("Issue 4 – task sharing", () => {
         vi.mocked(getTaskShares).mockResolvedValueOnce([creator]).mockRejectedValueOnce(new Error("Network"));
         const { user, dialog, submit } = await selectMember();
         await user.click(submit);
-        expect(await dialog.findByText(/Freigabeliste konnte nicht aktualisiert/)).toBeInTheDocument();
-        expect(dialog.getByText("Aufgabe erfolgreich geteilt.")).toBeInTheDocument();
+        expect(await dialog.findByText(/Could not refresh the list/)).toBeInTheDocument();
+        expect(dialog.getByText("Task shared successfully.")).toBeInTheDocument();
         expect(shareTask).toHaveBeenCalledTimes(1);
         expect(submit).toBeDisabled();
+    });
+
+    it("blocks role changes when the current list of shares could not be loaded", async () => {
+        vi.mocked(getTaskShares).mockRejectedValueOnce(new Error("Network"));
+        const { user, dialog, submit } = await selectMember();
+        expect(await dialog.findByText(/Could not load current access/)).toBeInTheDocument();
+        expect(dialog.getByRole("combobox", { name: "Permission" })).toHaveAttribute("aria-disabled", "true");
+        expect(submit).toBeDisabled();
+        await user.click(dialog.getByRole("button", { name: "Close" }));
+        expect(shareTask).not.toHaveBeenCalled();
+    });
+
+    it("protects the owner's role even if search returns the owner with a string ID", async () => {
+        vi.mocked(searchUsers).mockResolvedValueOnce([{ ...owner, id: String(owner.id) }]);
+        const { user, dialog } = await openDialog();
+        await user.type(dialog.getByLabelText("Username or email"), "Alex{Enter}");
+        await user.click(await dialog.findByRole("button", { name: /alex@example.test/i }));
+        expect(dialog.getByText("The owner's access cannot be changed.")).toBeInTheDocument();
+        expect(dialog.getByRole("combobox", { name: "Permission" })).toHaveAttribute("aria-disabled", "true");
+        expect(dialog.getByRole("button", { name: "Update access" })).toBeDisabled();
+        expect(shareTask).not.toHaveBeenCalled();
     });
 
     it("does not overwrite a new share with a slower initial request", async () => {

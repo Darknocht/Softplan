@@ -3,7 +3,6 @@ import {
     ListItem,
     ListItemText,
     Typography,
-    Divider,
     Button,
     MenuItem,
     TextField,
@@ -14,6 +13,7 @@ import {
     DialogContentText,
     DialogTitle,
 } from '@mui/material';
+import ShareIcon from '@mui/icons-material/ShareOutlined';
 import DeleteIcon from '@mui/icons-material/Delete';
 import CloseIcon from '@mui/icons-material/Close';
 import type { Task } from '../Task';
@@ -112,55 +112,58 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                             {task.description}
                         </Typography>
 
-                        <TextField
-                            size="small"
-                            select
-                            label="Status"
-                            disabled={!canEdit}
-                            value={task.status}
-                            onChange={(e) =>
-                                handleStatusChange(e.target.value as Task['status'])
-                            }
-                            sx={{ mt: 2, ml: 2, mb: 1, minWidth: 125 }}
-                        >
-                            <MenuItem value="todo">To do</MenuItem>
-                            <MenuItem value="in-progress">In progress</MenuItem>
-                            <MenuItem value="done">Done</MenuItem>
-                        </TextField>
-
-                        {isAdmin && (
-                            <Button
-                                onClick={handleOpenDeleteDialog}
-                                color="error"
-                                variant="contained"
-                                startIcon={<DeleteIcon />}
-                                sx={{
-                                    mt: 2,
-                                    float: 'right',
-                                    mr: 2,
-                                    textTransform: 'none',
-                                    borderRadius: 8,
-                                    boxShadow: 3,
-                                }}
+                        <Box sx={{
+                            display: 'flex', alignItems: 'center', flexWrap: 'wrap',
+                            gap: 1.5, px: 1.75, mt: 2, mb: 1.5,
+                        }}>
+                            <TextField
+                                size="small"
+                                select
+                                label="Status"
+                                disabled={!canEdit}
+                                value={task.status}
+                                onChange={event => handleStatusChange(event.target.value as Task['status'])}
+                                sx={{ minWidth: 125 }}
                             >
-                                Delete
-                            </Button>
-                        )}
+                                <MenuItem value="todo">To do</MenuItem>
+                                <MenuItem value="in-progress">In progress</MenuItem>
+                                <MenuItem value="done">Done</MenuItem>
+                            </TextField>
 
-                        <Typography
-                            variant="body1"
-                            sx={{
-                                color: 'text.primary',
-                                ml: 1.75,
-                                mr: 4.75,
-                                fontWeight: 'bold',
-                                wordBreak: 'break-word',
-                                maxWidth: '100%',
-                            }}
-                        >
-                            {task.time ? task.time.format('hh:mm A') : ''}
-                            {task.date ? '  ' + task.date.format('DD/MM/YYYY') : ''}
-                        </Typography>
+                            {(task.date || task.time) && (
+                                <Typography variant="body2" fontWeight={600} color="text.secondary">
+                                    {task.time ? task.time.format('hh:mm A') : ''}
+                                    {task.date ? '  ' + task.date.format('DD/MM/YYYY') : ''}
+                                </Typography>
+                            )}
+
+                            {isAdmin && (
+                                <Box sx={{
+                                    display: 'flex', gap: 1, ml: 'auto', flexWrap: 'wrap',
+                                    '& .MuiButton-root': { textTransform: 'none', borderRadius: 8, minHeight: 40 },
+                                }}>
+                                    <Button
+                                        variant="outlined"
+                                        startIcon={<ShareIcon />}
+                                        onClick={() => setIsShareDialogOpen(true)}
+                                    >
+                                        Share
+                                    </Button>
+                                    <Button
+                                        onClick={handleOpenDeleteDialog}
+                                        color="error"
+                                        variant="contained"
+                                        startIcon={<DeleteIcon />}
+                                    >
+                                        Delete
+                                    </Button>
+                                </Box>
+                            )}
+                        </Box>
+
+                        {isAdmin && isShareDialogOpen && (
+                            <ShareTaskDialog task={task} onClose={() => setIsShareDialogOpen(false)} />
+                        )}
 
                         {/* Confirmation Dialog Component */}
                         <Dialog
@@ -213,27 +216,6 @@ export const TaskCard: React.FC<Props> = ({ task, onTaskDeleted, onTaskUpdated }
                                 </Button>
                             </DialogActions>
                         </Dialog>
-
-                        {isAdmin && (
-                            <>
-                                <Button
-                                    variant="outlined"
-                                    onClick={() => setIsShareDialogOpen(true)}
-                                    sx={{ ml: 2, mt: 1, textTransform: 'none' }}
-                                >
-                                    Teilen
-                                </Button>
-
-                                {isShareDialogOpen && (
-                                    <ShareTaskDialog
-                                        taskId={task.id}
-                                        onClose={() => setIsShareDialogOpen(false)}
-                                    />
-                                )}
-                            </>
-                        )}
-
-                        <Divider />
                     </>
                 }
             />
