@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import dayjs from "dayjs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -260,5 +260,59 @@ describe("Issue 4 – task sharing", () => {
         expect(cancelInvitation).toHaveBeenCalledWith(42, 17);
         expect(removeMember).not.toHaveBeenCalled();
         expect(await dialog.findByText("Invitation cancelled.")).toBeInTheDocument();
+    });
+
+    it("ignores whitespace-only search form submissions", async () => {
+        const { user, dialog } = await openDialog();
+        const input = dialog.getByLabelText("Username or email");
+        await user.type(input, "   ");
+        fireEvent.submit(input.closest("form")!);
+        expect(searchUsers).not.toHaveBeenCalled();
+    });
+
+    it("closes the role menu and confirmation dialog without changing access", async () => {
+        vi.mocked(getTaskShares).mockResolvedValue([creator, editor]);
+        const { user, dialog } = await openDialog();
+
+        await user.click(await dialog.findByRole("button", { name: /Change role for Sam/ }));
+        expect(await screen.findByRole("menu")).toBeInTheDocument();
+        await user.keyboard("{Escape}");
+        await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+
+        await user.click(dialog.getByRole("button", { name: "Remove Sam" }));
+        await user.click(await screen.findByRole("button", { name: "Back" }));
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument());
+
+        await user.click(dialog.getByRole("button", { name: "Remove Sam" }));
+        (await screen.findByRole("button", { name: "Back" })).focus();
+        await user.keyboard("{Escape}");
+        await waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).not.toBeInTheDocument());
+
+        expect(updateShareRole).not.toHaveBeenCalled();
+        expect(removeMember).not.toHaveBeenCalled();
+    });
+
+    it("labels the current non-creator user as You and prevents self-editing", async () => {
+        vi.mocked(getTaskShares).mockResolvedValue([creator, { ...editor, role: "admin", is_self: true }]);
+        const { user, dialog } = await openDialog();
+        const list = within(await dialog.findByRole("list", { name: "Shared with" }));
+        expect(list.getByText("You")).toBeInTheDocument();
+
+        await user.type(dialog.getByLabelText("Username or email"), "Sam{Enter}");
+        await user.click(await dialog.findByRole("button", { name: /sam@example.test/i }));
+        expect(dialog.getByText("You cannot change your own access.")).toBeInTheDocument();
+        expect(dialog.getByRole("combobox", { name: "Permission" })).toHaveAttribute("aria-disabled", "true");
+        expect(dialog.getByRole("button", { name: "Update access" })).toBeDisabled();
+    });
+
+    it("shows Invited state and blocks re-inviting a user with a pending invitation", async () => {
+        vi.mocked(getTaskShares).mockResolvedValue([creator, { ...editor, invitation_id: 17 }]);
+        const { user, dialog } = await openDialog();
+        await user.type(dialog.getByLabelText("Username or email"), "Sam{Enter}");
+        await user.click(await dialog.findByRole("button", { name: /sam@example.test/i }));
+        expect(dialog.getByText("Invitation pending. Cancel it before inviting again.")).toBeInTheDocument();
+        expect(dialog.getByRole("combobox", { name: "Permission" })).toHaveAttribute("aria-disabled", "true");
+        expect(dialog.getByRole("button", { name: "Invited" })).toBeDisabled();
+        expect(shareTask).not.toHaveBeenCalled();
     });
 });

@@ -65,6 +65,25 @@ describe("Task invitation decisions", () => {
         expect(await screen.findByText("No pending invitations.")).toBeInTheDocument();
         expect(screen.queryByText(/Invitation accepted/)).not.toBeInTheDocument();
     });
+
+    it("shows a retry alert when loading invitations fails and closes with Escape", async () => {
+        vi.mocked(getInvitations)
+            .mockRejectedValueOnce(new Error("Network"))
+            .mockRejectedValueOnce(new Error("Network"))
+            .mockResolvedValueOnce([invite]);
+        const user = userEvent.setup();
+        render(<Notifications />);
+        await user.click(screen.getByRole("button", { name: "Notifications (0)" }));
+        expect(await screen.findByText("Could not refresh invitations.")).toBeInTheDocument();
+
+        await user.click(button("Retry"));
+        expect(await screen.findByText("Invited by Alex")).toBeInTheDocument();
+        expect(screen.queryByText("Could not refresh invitations.")).not.toBeInTheDocument();
+
+        button("Accept").focus();
+        await user.keyboard("{Escape}");
+        await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    });
 });
 
 describe("Shared task actions", () => {

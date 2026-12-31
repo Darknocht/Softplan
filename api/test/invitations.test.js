@@ -55,6 +55,13 @@ describe("Invitation inbox", () => {
         expect(pool.query.mock.calls[0][0]).not.toContain("task_shares");
     });
 
+    it("reports database failures on GET /invitations without leaking details", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => {});
+        pool.query.mockRejectedValueOnce(new Error("internal detail"));
+        const response = await call("get", "/invitations").expect(500);
+        expect(response.text).not.toContain("internal detail");
+    });
+
     it("reports database failures without leaking details", async () => {
         jest.spyOn(console, "error").mockImplementation(() => {});
         pool.query.mockRejectedValueOnce(new Error("internal detail"));
@@ -114,5 +121,35 @@ describe("Membership lifecycle", () => {
         access("editor");
         await call("delete", "/tasks/8/invitations/33").expect(403);
         expect(pool.query).toHaveBeenCalledTimes(1);
+    });
+
+    it("returns 400 for an invalid invitation ID and 404 when task or invitation is unavailable", async () => {
+        access("admin");
+        await call("delete", "/tasks/8/invitations/abc").expect(400);
+
+        pool.query.mockResolvedValueOnce({ rows: [] });
+        await call("delete", "/tasks/8/invitations/33").expect(404);
+
+        access("admin");
+        pool.query.mockResolvedValueOnce({ rowCount: 0 });
+        await call("delete", "/tasks/8/invitations/33").expect(404);
+    });
+
+    it("returns 500 when cancelling an invitation hits a database error", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => {});
+        pool.query.mockRejectedValueOnce(new Error("db down"));
+        await call("delete", "/tasks/8/invitations/33").expect(500);
+    });
+
+    it("returns 404 when leaving a task whose membership is unavailable", async () => {
+        access("subscriber");
+        pool.query.mockResolvedValueOnce({ rowCount: 0 });
+        await call("delete", "/tasks/8/membership").expect(404);
+    });
+
+    it("returns 500 when leaving a task hits a database error", async () => {
+        jest.spyOn(console, "error").mockImplementation(() => {});
+        pool.query.mockRejectedValueOnce(new Error("db down"));
+        await call("delete", "/tasks/8/membership").expect(500);
     });
 });
