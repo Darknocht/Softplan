@@ -11,7 +11,7 @@ The back-end uses Node.js and Express.js as a REST API and is located in the `./
 
 - `./docker-compose.yml` defines the PostgreSQL 17 Docker service (`softplan_db`)
 - `./db/init.sql` initializes the database tables (`users`, `tasks`, `task_shares`) and indexes
-- `./db/migrate_add_users.sql` & `./db/migrate_add_task_sharing.sql` provide SQL migrations for existing databases
+- `./db/migrate_add_users.sql`, `./db/migrate_add_task_sharing.sql` & `./db/migrate_tasks_id_identity.sql` provide SQL migrations for existing databases
 - `./.env.example` provides the template for environment variables (copy to `./.env`)
 - `./src/index.js` starts the HTTP server with `app.listen()` on port `3000`
 - `./src/server.js` configures Express, CORS, Swagger UI, and mounts all API routes
@@ -59,11 +59,11 @@ Useful Docker commands (run inside `./api/`):
   ```bash
   docker compose down
   ```
-- Reset the database volume completely and re-run `db/init.sql`:
+- Reset the database volume completely and re-run `db/init.sql` (erases all local data):
   ```bash
-  docker compose down -v
-  docker compose up -d
+  npm run reset
   ```
+  *(Equivalent to `docker compose down -v && docker compose up -d`.)*
 - Apply the sharing migration to an already-initialized container (PowerShell):
   ```powershell
   Get-Content db/migrate_add_task_sharing.sql | docker exec -i softplan_db psql -U softplan_user -d softplan
